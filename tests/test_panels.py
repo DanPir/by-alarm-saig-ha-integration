@@ -213,6 +213,26 @@ class TestPanels(unittest.TestCase):
             asyncio.run(ents[1].async_alarm_arm_home())
         self.assertEqual(len(coord.calls), 2)
 
+    def test_saig2_diagnostics_preserve_unknown_state_and_raw_status(self):
+        block = area(21001, "A", "Unmapped", "[1]", modes=MODES_DIS_TOT, area_status="[Memory]")
+        block["elements"].append({"sfetype": "SFE_State_Status", "value": "Other"})
+        _, (panel,) = setup(status([block]), 21001)
+        self.assertIsNone(panel.alarm_state)
+        attrs = panel.extra_state_attributes
+        self.assertEqual(attrs["raw_insert_state"], "Unmapped")
+        self.assertEqual(attrs["available_insert_modes"], ["Dis", "Tot"])
+        self.assertEqual(attrs["raw_area_status"], "[Memory]")
+        self.assertEqual(attrs["stato_area"], ["Memory"])
+
+    def test_saig2_diagnostics_do_not_substitute_missing_values(self):
+        block = area(21001, "A", "", "[]")
+        block["elements"] = [e for e in block["elements"] if e["sfetype"] != "SFE_State_AreaStatus"]
+        _, (panel,) = setup(status([block]), 21001)
+        attrs = panel.extra_state_attributes
+        self.assertEqual(attrs["raw_insert_state"], "")
+        self.assertIsNone(attrs["raw_area_status"])
+        self.assertEqual(attrs["available_insert_modes"], [])
+
     def test_partial_a_read_only_and_other_partials(self):
         for mode, expected in (("ParA", S.ARMED_NIGHT), ("ParB", None), ("ParC", None), ("ParD", None)):
             with self.subTest(mode=mode):
@@ -359,6 +379,8 @@ class TestPanels(unittest.TestCase):
         self.assertEqual(len(ents), 1)
         self.assertIsNone(ents[0]._attr_name)
         self.assertEqual(ents[0].alarm_state, S.ARMED_HOME)
+        for key in ("raw_insert_state", "available_insert_modes", "raw_area_status"):
+            self.assertNotIn(key, ents[0].extra_state_attributes)
 
     def test_saig_comandi_come_originale(self):
         blocks = [{"sstype": "SS_Area", "idsf": 5, "name": "Casa", "elements": [{"sfetype": "SFE_State_Insert", "value": "Dis"}]},

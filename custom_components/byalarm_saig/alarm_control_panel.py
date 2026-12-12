@@ -171,6 +171,9 @@ class ByAlarmPanel(CoordinatorEntity[ByAlarmCoordinator], AlarmControlPanelEntit
             attrs["zone_in_memoria"] = in_memoria
             attrs["stato_area"] = area.area_states  # "Burglar" (intrusione), "Technical" (tecnico), "Memory"
             attrs["tempo_di_uscita"] = area.exit_time
+            attrs["raw_insert_state"] = area.raw_insert_state
+            attrs["available_insert_modes"] = list(area.insert_modes)
+            attrs["raw_area_status"] = area.raw_area_status
         attrs["zone_aperte"] = [z.name for z in zones if z.opened]
         attrs["zone_tamper"] = [z.name for z in zones if z.tamper]
         attrs["zone_escluse"] = [z.name for z in zones if z.excluded]
