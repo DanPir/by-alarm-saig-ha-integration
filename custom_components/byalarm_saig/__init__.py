@@ -23,6 +23,7 @@ from .const import (
     DOMAIN,
 )
 from .coordinator import ByAlarmCoordinator
+from .ws_observer import WebSocketObserver
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -125,6 +126,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         port=DEFAULT_PORT,
     )
 
+    observer = WebSocketObserver(client)
+    client.on_event = observer.observe
     try:
         await client.connect()
     except ByAlarmAuthError as err:
@@ -136,7 +139,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # refresh -> ConfigEntryNotReady) va chiuso, altrimenti socket e task
     # restano vivi e ogni retry ne accumula un altro set.
     try:
-        coordinator = ByAlarmCoordinator(hass, entry, client, data[CONF_AREA_IDSF])
+        coordinator = ByAlarmCoordinator(hass, entry, client, data[CONF_AREA_IDSF], observer)
         await coordinator.async_config_entry_first_refresh()
 
         hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator

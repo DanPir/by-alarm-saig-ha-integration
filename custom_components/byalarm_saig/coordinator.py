@@ -24,6 +24,7 @@ from .const import (
     RECONNECT_CONFIRM_DELAY,
     RECONNECT_CONFIRM_READS,
 )
+from .ws_observer import WebSocketObserver
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -35,7 +36,10 @@ def _area_states(status: SystemStatus) -> dict:
 class ByAlarmCoordinator(DataUpdateCoordinator[SystemStatus]):
     """Mantiene la connessione al gateway e aggiorna periodicamente lo stato."""
 
-    def __init__(self, hass: HomeAssistant, entry: ConfigEntry, client: ByAlarmClient, area_idsf: int) -> None:
+    def __init__(
+        self, hass: HomeAssistant, entry: ConfigEntry, client: ByAlarmClient,
+        area_idsf: int, observer: WebSocketObserver,
+    ) -> None:
         super().__init__(
             hass,
             _LOGGER,
@@ -44,6 +48,7 @@ class ByAlarmCoordinator(DataUpdateCoordinator[SystemStatus]):
             update_interval=timedelta(seconds=DEFAULT_SCAN_INTERVAL),
         )
         self.client = client
+        self.ws_observer = observer
         self.area_idsf = area_idsf
         self._confirm_targets: dict[int, str] = {}
         self._confirm_task: asyncio.Task | None = None
@@ -53,6 +58,7 @@ class ByAlarmCoordinator(DataUpdateCoordinator[SystemStatus]):
             status = await self.client.async_get_status()
             if not self.last_update_success and self.data is not None:
                 status = await self._async_confirm_after_reconnect(status)
+            self.ws_observer.snapshot_received()
             return status
         except ByAlarmAuthError as err:
             # il gateway rifiuta le credenziali salvate (es. password del

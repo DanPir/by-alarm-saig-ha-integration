@@ -539,6 +539,7 @@ class TestRicollegamento(unittest.TestCase):
                 fatte.append(1)
                 return status([area(21001, "Area A", letture[len(fatte) - 1], "[1]")])
         co.client = Client()
+        co.ws_observer = coord_mod.WebSocketObserver(co.client)
         sleep = coord_mod.asyncio.sleep
         coord_mod.asyncio.sleep = lambda s: sleep(0)
         try:

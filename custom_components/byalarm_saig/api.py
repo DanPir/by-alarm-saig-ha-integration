@@ -17,6 +17,7 @@ import socket
 import ssl
 import string
 import struct
+from collections import deque
 from dataclasses import dataclass, field
 from typing import Any, Callable, Optional
 
@@ -243,6 +244,10 @@ class ByAlarmClient:
 
         self._msgid_counter = 0
         self._pending: dict[str, asyncio.Future] = {}
+        self._timed_out: deque[str] = deque(maxlen=64)
+        self._completed: deque[str] = deque(maxlen=64)
+        self.ws_sessions = 0
+        self.matched_responses = 0
 
         self._reader_task: Optional[asyncio.Task] = None
         self._keepalive_task: Optional[asyncio.Task] = None
@@ -358,6 +363,7 @@ class ByAlarmClient:
             resp = await asyncio.wait_for(fut, timeout=timeout)
         except asyncio.TimeoutError as err:
             self._pending.pop(msgid, None)
+            self._timed_out.append(msgid)
             raise ByAlarmConnectionError(f"nessuna risposta a '{function}' entro {timeout}s") from err
 
         if resp.get("error", 0) != 0:
@@ -374,12 +380,23 @@ class ByAlarmClient:
                     obj = json.loads(payload.decode(errors="replace"))
                 except json.JSONDecodeError:
                     continue
+                if not isinstance(obj, dict):
+                    continue
                 msgid = obj.get("msgid")
+                if not isinstance(msgid, str):
+                    msgid = None
                 fut = self._pending.pop(msgid, None)
                 if fut and not fut.done():
+                    self._completed.append(msgid)
+                    self.matched_responses += 1
                     fut.set_result(obj)
                 elif self.on_event:
-                    self.on_event(obj)
+                    if fut and fut.cancelled():
+                        self._timed_out.append(msgid)
+                    try:
+                        self.on_event(obj)
+                    except Exception:
+                        _LOGGER.warning("WebSocket event callback failed")
         except (asyncio.IncompleteReadError, ConnectionError, OSError) as err:
             _LOGGER.debug("Connessione al gateway By-alarm interrotta: %s", err)
             self.connected = False
@@ -387,6 +404,19 @@ class ByAlarmClient:
                 if not fut.done():
                     fut.set_exception(ByAlarmConnectionError("connessione interrotta"))
             self._pending.clear()
+
+    def message_correlation(self, obj: dict) -> str:
+        """Report recent ID matches without exporting identifiers."""
+        key = obj.get("msgid")
+        if type(key) is int:
+            key = str(key)
+        if not isinstance(key, str) or not key:
+            return "no_id"
+        if key in self._timed_out:
+            return "expired_id"
+        if key in self._completed:
+            return "repeated_id"
+        return "unmatched_id"
 
     async def _keepalive_loop(self):
         try:
@@ -449,6 +479,9 @@ class ByAlarmClient:
         self._reader, self._writer = await self._open_ws()
         self._closing = False
         self._msgid_counter = 0
+        self.ws_sessions += 1
+        self._timed_out.clear()
+        self._completed.clear()
         try:
             self._reader_task = asyncio.create_task(self._reader_loop())
 
