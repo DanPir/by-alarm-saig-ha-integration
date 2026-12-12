@@ -17,6 +17,7 @@ from .const import (
     CONF_AREA_IDSF,
     CONF_DEVICE_PASSWORD,
     CONF_DUID,
+    CONF_PUSH_PROBE,
     CONF_SOURCE_UID,
     CONF_USERUID,
     DEFAULT_PORT,
@@ -123,6 +124,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         device_password=data[CONF_DEVICE_PASSWORD],
         source_uid=data[CONF_SOURCE_UID],
         pin=data[CONF_PIN],
+        push_probe=entry.options.get(CONF_PUSH_PROBE, "off"),
         port=DEFAULT_PORT,
     )
 

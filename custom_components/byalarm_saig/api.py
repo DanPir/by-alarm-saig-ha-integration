@@ -198,6 +198,10 @@ def _make_ssl_context() -> ssl.SSLContext:
 
 
 MAX_WS_MESSAGE_BYTES = 16 * 1024 * 1024
+PROBE_FIELDS = {
+    "SS_Area_Saig2": ("SFE_State_Insert", "SFE_State_AreaStatus", "SFE_State_ExitTimeBuzzer"),
+    "SS_Zone": ("SFE_State_Opened",),
+}
 
 
 class _FrameError(ByAlarmConnectionError):
@@ -235,6 +239,7 @@ class ByAlarmClient:
         pin: str,
         port: int = 20615,
         on_event: Optional[Callable[[dict], None]] = None,
+        push_probe: str = "off",
     ) -> None:
         self.host = host
         self.port = port
@@ -259,6 +264,12 @@ class ByAlarmClient:
         self.ws_sessions = 0
         self.matched_responses = 0
         self.ws_counts: Counter[str] = Counter()
+        self.probe_scope = push_probe if push_probe in ("areas", "zones", "both") else "off"
+        self.probe_status = "disabled" if self.probe_scope == "off" else "waiting"
+        self.probe_session: int | None = None
+        self.probe_error: int | None = None
+        self.probe_targets: dict[int, list[str]] = {}
+        self.probe_acks = 0
 
         self._reader_task: Optional[asyncio.Task] = None
         self._keepalive_task: Optional[asyncio.Task] = None
@@ -400,6 +411,8 @@ class ByAlarmClient:
             raise ByAlarmConnectionError(f"nessuna risposta a '{function}' entro {timeout}s") from err
 
         if resp.get("error", 0) != 0:
+            if type(resp["error"]) is not int:
+                raise ByAlarmConnectionError("Unexpected gateway error format")
             raise ByAlarmError(resp["error"], function)
         return resp
 
@@ -441,6 +454,8 @@ class ByAlarmClient:
                         self.on_event(obj)
                     except Exception:
                         _LOGGER.warning("WebSocket event callback failed")
+                if kind == "request" and obj.get("function") == "changestatus":
+                    await self._ack_change_if_required(obj)
         except (asyncio.IncompleteReadError, OSError, ByAlarmConnectionError) as err:
             if isinstance(err, _FrameError):
                 self.ws_counts["frame_errors"] += 1
@@ -608,7 +623,74 @@ class ByAlarmClient:
             args=[{"sfcategory": "Sai"}],
             params=[{"accesscode": code, "idambient": [], "withvalues": True}],
         )
-        return self._parse_sai_discovery(resp["result"])
+        status = self._parse_sai_discovery(resp["result"])
+        if status.saig2 and self.probe_status == "waiting":
+            await self._probe_registration(resp["result"])
+        return status
+
+    async def _probe_registration(self, blocks: list) -> None:
+        """One diagnostic attempt per entry load. Never use wildcard subscriptions."""
+        self.probe_session = self.ws_sessions
+        for block in blocks:
+            kind, key = block.get("sstype"), block.get("idsf")
+            if type(key) is not int or kind not in PROBE_FIELDS:
+                continue
+            scope = "areas" if kind == "SS_Area_Saig2" else "zones"
+            if self.probe_scope not in (scope, "both"):
+                continue
+            fields = [name for name in PROBE_FIELDS[kind]
+                      if any(e.get("sfetype") == name for e in block.get("elements", []))]
+            if fields:
+                self.probe_targets[key] = fields
+        if not self.probe_targets:
+            self.probe_status = "no_targets"
+            return
+        self.probe_status = "pending"
+        args = [{"idsf": key, "sfetype": fields} for key, fields in self.probe_targets.items()]
+        try:
+            reply = await self._send_and_wait("register", args=args, timeout=5)
+        except ByAlarmError as err:
+            self.probe_status = "rejected"
+            self.probe_error = err.code if type(err.code) is int else None
+        except ByAlarmConnectionError:
+            self.probe_status = "no_reply"
+            if not self.connected:
+                raise
+        else:
+            accepted = (
+                reply.get("type") == "response" and reply.get("function") == "register"
+                and type(reply.get("error")) is int and reply["error"] == 0
+            )
+            self.probe_status = "accepted" if accepted else "unexpected_reply"
+
+    def is_probe_change(self, message: dict) -> bool:
+        """Check session and direction before processing a notification."""
+        return (
+            self.probe_session == self.ws_sessions
+            and self.probe_status in ("pending", "accepted", "no_reply", "unexpected_reply")
+            and message.get("type") == "request"
+            and message.get("function") == "changestatus"
+            and message.get("source") == self.duid
+            and message.get("target") == self.source_uid
+        )
+
+    async def _ack_change_if_required(self, message: dict) -> None:
+        if not self.is_probe_change(message):
+            return
+        params = message.get("params")
+        key = message.get("msgid")
+        if not (isinstance(params, list) and len(params) == 1 and isinstance(params[0], dict)
+                and params[0].get("requiredresp") is True and type(key) in (str, int)
+                and self._writer and self._session_token):
+            return
+        response = {
+            "type": "response", "function": "changestatus", "msgid": key,
+            "source": self.source_uid, "target": self.duid, "token": self._session_token,
+            "error": 0, "result": [],
+        }
+        self._writer.write(_build_ws_frame(json.dumps(response)))
+        await asyncio.wait_for(self._writer.drain(), timeout=REQUEST_TIMEOUT)
+        self.probe_acks += 1
 
     def _parse_sai_discovery(self, blocks: list) -> SystemStatus:
         def get_elem(elements, sfetype):

@@ -8,6 +8,7 @@ CONF_DEVICE_PASSWORD = "device_password"
 CONF_SOURCE_UID = "source_uid"
 CONF_PIN = "pin"
 CONF_AREA_IDSF = "area_idsf"
+CONF_PUSH_PROBE = "push_probe"
 
 DEFAULT_PORT = 20615
 DEFAULT_SCAN_INTERVAL = 30  # secondi

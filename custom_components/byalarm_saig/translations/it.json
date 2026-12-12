@@ -8,7 +8,8 @@
           "ParA": "Parziale A",
           "ParB": "Parziale B",
           "ParC": "Parziale C",
-          "ParD": "Parziale D"
+          "ParD": "Parziale D",
+          "push_probe": "Test diagnostico push (sperimentale, solo lettura)"
         }
       }
     },

@@ -17,6 +17,7 @@ from .const import (
     CONF_AREA_IDSF,
     CONF_DEVICE_PASSWORD,
     CONF_DUID,
+    CONF_PUSH_PROBE,
     CONF_SOURCE_UID,
     CONF_USERUID,
     DEFAULT_PORT,
@@ -175,21 +176,24 @@ class PartialOptionsFlow(config_entries.OptionsFlowWithReload):
         if coordinator is None or not coordinator.last_update_success:
             return self.async_abort(reason="unavailable")
         partials = available_partials(coordinator.data)
-        if not partials:
+        if not coordinator.data or not coordinator.data.saig2:
             return self.async_abort(reason="no_partials")
 
         current = entry.options.get(CONF_PARTIAL_MODES, DEFAULT_MODES)
         errors = {}
         if user_input is not None:
-            if set(user_input) != set(partials):
+            if set(user_input) != {*partials, CONF_PUSH_PROBE}:
                 return self.async_abort(reason="modes_changed")
             try:
-                mapping = assign_modes(current, user_input)
+                mapping = assign_modes(current, {key: user_input[key] for key in partials})
             except ValueError:
                 errors["base"] = "invalid_modes"
             else:
                 return self.async_create_entry(
-                    title="", data={**entry.options, CONF_PARTIAL_MODES: mapping}
+                    title="", data={
+                        **entry.options, CONF_PARTIAL_MODES: mapping,
+                        CONF_PUSH_PROBE: user_input[CONF_PUSH_PROBE],
+                    }
                 )
 
         choices = {
@@ -199,10 +203,13 @@ class PartialOptionsFlow(config_entries.OptionsFlowWithReload):
             "armed_custom_bypass": "Custom bypass",
         }
         values = user_input or current
+        probe = (user_input or entry.options).get(CONF_PUSH_PROBE, "off")
+        fields = {vol.Required(key, default=values[key]): vol.In(choices) for key in partials}
+        fields[vol.Required(CONF_PUSH_PROBE, default=probe)] = vol.In({
+            "off": "Off", "areas": "Areas", "zones": "Zones", "both": "Areas + zones",
+        })
         return self.async_show_form(
             step_id="init",
-            data_schema=vol.Schema({
-                vol.Required(key, default=values[key]): vol.In(choices) for key in partials
-            }),
+            data_schema=vol.Schema(fields),
             errors=errors,
         )

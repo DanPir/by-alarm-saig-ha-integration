@@ -8,7 +8,8 @@
           "ParA": "Partial A",
           "ParB": "Partial B",
           "ParC": "Partial C",
-          "ParD": "Partial D"
+          "ParD": "Partial D",
+          "push_probe": "Push diagnostics (experimental, read-only)"
         }
       }
     },
