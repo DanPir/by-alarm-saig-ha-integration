@@ -168,6 +168,8 @@ class FakeTask:
 def new_coord(data, started):
     """Coordinatore senza HA: i task di conferma passano dalla config entry (cancellati allo scaricamento)."""
     co = coord_mod.ByAlarmCoordinator.__new__(coord_mod.ByAlarmCoordinator)
+    co._insert_versions = {}
+    co.last_update_success = True
     co.data, co.hass, co._confirm_targets, co._confirm_task = data, object(), {}, None
 
     def create_task(hass, coro, name):

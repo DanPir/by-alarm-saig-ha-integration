@@ -9,6 +9,7 @@ CONF_SOURCE_UID = "source_uid"
 CONF_PIN = "pin"
 CONF_AREA_IDSF = "area_idsf"
 CONF_PUSH_PROBE = "push_probe"
+CONF_LIVE_PUSH = "live_push"
 
 DEFAULT_PORT = 20615
 DEFAULT_SCAN_INTERVAL = 30  # secondi

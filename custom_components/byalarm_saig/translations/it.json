@@ -9,7 +9,8 @@
           "ParB": "Parziale B",
           "ParC": "Parziale C",
           "ParD": "Parziale D",
-          "push_probe": "Test diagnostico push (sperimentale, solo lettura)"
+          "push_probe": "Sottoscrizione push (sperimentale)",
+          "live_push": "Aggiorna le entità dagli eventi push (richiede una sottoscrizione)"
         }
       }
     },

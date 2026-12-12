@@ -9,7 +9,8 @@
           "ParB": "Partial B",
           "ParC": "Partial C",
           "ParD": "Partial D",
-          "push_probe": "Push diagnostics (experimental, read-only)"
+          "push_probe": "Push subscription (experimental)",
+          "live_push": "Update entities from push events (requires a subscription)"
         }
       }
     },

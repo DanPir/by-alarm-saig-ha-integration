@@ -543,6 +543,11 @@ class ByAlarmClient:
         self._closing = False
         self._msgid_counter = 0
         self.ws_sessions += 1
+        if self.probe_scope != "off":
+            self.probe_status = "waiting"
+            self.probe_session = None
+            self.probe_targets.clear()
+            self.probe_error = None
         self._timed_out.clear()
         self._completed.clear()
         try:
@@ -629,7 +634,7 @@ class ByAlarmClient:
         return status
 
     async def _probe_registration(self, blocks: list) -> None:
-        """One diagnostic attempt per entry load. Never use wildcard subscriptions."""
+        """One registration attempt per session. Never use wildcard subscriptions."""
         self.probe_session = self.ws_sessions
         for block in blocks:
             kind, key = block.get("sstype"), block.get("idsf")

@@ -18,12 +18,14 @@ from .api import (
     SystemStatus,
 )
 from .const import (
+    CONF_LIVE_PUSH,
     CONFIRM_INTERVAL,
     CONFIRM_TIMEOUT,
     DEFAULT_SCAN_INTERVAL,
     RECONNECT_CONFIRM_DELAY,
     RECONNECT_CONFIRM_READS,
 )
+from .push import Changes, merge_changes, parse_changes
 from .ws_observer import WebSocketObserver
 
 _LOGGER = logging.getLogger(__name__)
@@ -52,12 +54,73 @@ class ByAlarmCoordinator(DataUpdateCoordinator[SystemStatus]):
         self.area_idsf = area_idsf
         self._confirm_targets: dict[int, str] = {}
         self._confirm_task: asyncio.Task | None = None
+        self._insert_versions: dict[int, int] = {}
+        self._published_session: int | None = None
+        self._capture: Changes | None = None
+        self._capture_session: int | None = None
+        observer.live_enabled = entry.options.get(CONF_LIVE_PUSH) is True and client.probe_scope != "off"
+        if observer.live_enabled:
+            client.on_event = self._handle_event
+
+    def _handle_event(self, message: dict) -> None:
+        """Run synchronously on the reader's event loop, without scheduling a refresh."""
+        self.ws_observer.observe(message)
+        client = self.client
+        if (not client.connected or client.probe_status not in ("pending", "accepted")
+                or not client.is_probe_change(message)):
+            return
+        counts = self.ws_observer.live_counts
+        changes = parse_changes(message, client.probe_targets)
+        if not changes:
+            counts["ignored"] += 1
+            return
+        if self._capture is not None:
+            if self._capture_session != client.ws_sessions:
+                self._capture.clear()
+                self._capture_session = client.ws_sessions
+            self._capture.update(changes)
+        if (client.probe_status != "accepted" or self._published_session != client.ws_sessions
+                or not self.last_update_success or not self.saig2):
+            counts["deferred"] += 1
+            return
+        updated = merge_changes(self.data, changes)
+        confirmed = False
+        for area in updated.areas:
+            if (area.idsf, "SFE_State_Insert") in changes:
+                self._insert_versions[area.idsf] = self._insert_versions.get(area.idsf, 0) + 1
+                if self._confirm_targets.get(area.idsf) == changes[area.idsf, "SFE_State_Insert"]:
+                    self._confirm_targets.pop(area.idsf, None)
+                    counts["confirmations"] += 1
+                    confirmed = True
+        changed = updated is not self.data
+        counts["applied" if changed else "duplicates"] += 1
+        if changed or confirmed:
+            # async_set_updated_data would postpone periodic reconciliation on every event.
+            self.data = updated
+            self.async_update_listeners()
+
+    async def _read_snapshot(self) -> SystemStatus:
+        """Overlay only fields received during this read, including registration."""
+        if not self.ws_observer.live_enabled:
+            return await self.client.async_get_status()
+        self._capture = {}
+        try:
+            status = await self.client.async_get_status()
+            if (self._capture and self.client.connected and self.client.probe_status == "accepted"
+                    and self._capture_session == self.client.ws_sessions):
+                self.ws_observer.live_counts["snapshot_merges"] += 1
+                return merge_changes(status, self._capture)
+            return status
+        finally:
+            self._capture = None
 
     async def _async_update_data(self) -> SystemStatus:
         try:
-            status = await self.client.async_get_status()
+            status = await self._read_snapshot()
             if not self.last_update_success and self.data is not None:
                 status = await self._async_confirm_after_reconnect(status)
+            if self.ws_observer.live_enabled:
+                self._published_session = self.client.ws_sessions
             self.ws_observer.snapshot_received()
             return status
         except ByAlarmAuthError as err:
@@ -80,16 +143,27 @@ class ByAlarmCoordinator(DataUpdateCoordinator[SystemStatus]):
             return status
         for _ in range(RECONNECT_CONFIRM_READS):
             await asyncio.sleep(RECONNECT_CONFIRM_DELAY)
-            again = await self.client.async_get_status()
+            again = await self._read_snapshot()
             if _area_states(again) == _area_states(status):
                 return again
             status = again
         return status
 
+    async def _send_insert(self, area_idsf: int, mode: str) -> None:
+        version = self._insert_versions.get(area_idsf, 0)
+        await self.client.async_insert_saig2(area_idsf, mode)
+        if (self._insert_versions.get(area_idsf, 0) != version and self.last_update_success
+                and self.area_insert(area_idsf) == mode):
+            self._confirm_targets.pop(area_idsf, None)
+            self.async_update_listeners()
+            self.ws_observer.live_counts["confirmations"] += 1
+            return
+        self._start_confirm(area_idsf, mode)
+
     async def async_arm(self, mode: str, area_idsf: int | None = None) -> None:
         area_idsf = area_idsf if area_idsf is not None else self.area_idsf
         if self.saig2:
-            await self.client.async_insert_saig2(area_idsf, mode)
+            return await self._send_insert(area_idsf, mode)
         else:
             await self.client.async_arm(mode, area_idsf)
         self._start_confirm(area_idsf, mode)
@@ -97,7 +171,7 @@ class ByAlarmCoordinator(DataUpdateCoordinator[SystemStatus]):
     async def async_disarm(self, area_idsf: int | None = None) -> None:
         area_idsf = area_idsf if area_idsf is not None else self.area_idsf
         if self.saig2:
-            await self.client.async_insert_saig2(area_idsf, "Dis")
+            return await self._send_insert(area_idsf, "Dis")
         else:
             await self.client.async_disarm(area_idsf)
         self._start_confirm(area_idsf, "Dis")
@@ -123,7 +197,11 @@ class ByAlarmCoordinator(DataUpdateCoordinator[SystemStatus]):
     async def _async_confirm(self) -> None:
         for _ in range(CONFIRM_TIMEOUT // CONFIRM_INTERVAL):
             await asyncio.sleep(CONFIRM_INTERVAL)
+            if not self._confirm_targets:
+                return
             await self.async_refresh()
+            if not self.last_update_success:
+                continue
             for area_idsf, target in list(self._confirm_targets.items()):
                 if self.area_insert(area_idsf) == target:
                     del self._confirm_targets[area_idsf]

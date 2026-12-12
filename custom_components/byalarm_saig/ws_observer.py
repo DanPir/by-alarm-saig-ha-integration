@@ -57,6 +57,8 @@ class WebSocketObserver:
         self.counts: Counter[str] = Counter()
         self.recent: deque[dict] = deque(maxlen=50)
         self.snapshots: deque[str] = deque(maxlen=10)
+        self.live_enabled = False
+        self.live_counts: Counter[str] = Counter()
         self.changes: Counter[str] = Counter()
 
     def _change_fields(self, message: dict) -> list[str]:
@@ -106,6 +108,7 @@ class WebSocketObserver:
             "connected": self.client.connected,
             "sessions": self.client.ws_sessions,
             "matched_responses": self.client.matched_responses,
+            "live_push": {"enabled": self.live_enabled, **self.live_counts},
             "push_probe": {
                 "scope": self.client.probe_scope,
                 "registration": self.client.probe_status,

@@ -1,4 +1,4 @@
-"""Home Assistant diagnostics for passive WebSocket observation."""
+"""Home Assistant diagnostics for WebSocket observation and live updates."""
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 

@@ -17,6 +17,7 @@ from .const import (
     CONF_AREA_IDSF,
     CONF_DEVICE_PASSWORD,
     CONF_DUID,
+    CONF_LIVE_PUSH,
     CONF_PUSH_PROBE,
     CONF_SOURCE_UID,
     CONF_USERUID,
@@ -182,7 +183,7 @@ class PartialOptionsFlow(config_entries.OptionsFlowWithReload):
         current = entry.options.get(CONF_PARTIAL_MODES, DEFAULT_MODES)
         errors = {}
         if user_input is not None:
-            if set(user_input) != {*partials, CONF_PUSH_PROBE}:
+            if set(user_input) != {*partials, CONF_PUSH_PROBE, CONF_LIVE_PUSH}:
                 return self.async_abort(reason="modes_changed")
             try:
                 mapping = assign_modes(current, {key: user_input[key] for key in partials})
@@ -193,6 +194,7 @@ class PartialOptionsFlow(config_entries.OptionsFlowWithReload):
                     title="", data={
                         **entry.options, CONF_PARTIAL_MODES: mapping,
                         CONF_PUSH_PROBE: user_input[CONF_PUSH_PROBE],
+                        CONF_LIVE_PUSH: user_input[CONF_LIVE_PUSH] and user_input[CONF_PUSH_PROBE] != "off",
                     }
                 )
 
@@ -208,6 +210,7 @@ class PartialOptionsFlow(config_entries.OptionsFlowWithReload):
         fields[vol.Required(CONF_PUSH_PROBE, default=probe)] = vol.In({
             "off": "Off", "areas": "Areas", "zones": "Zones", "both": "Areas + zones",
         })
+        fields[vol.Required(CONF_LIVE_PUSH, default=(user_input or entry.options).get(CONF_LIVE_PUSH, False))] = bool
         return self.async_show_form(
             step_id="init",
             data_schema=vol.Schema(fields),
