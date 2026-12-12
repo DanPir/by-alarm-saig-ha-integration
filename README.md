@@ -69,6 +69,38 @@ storage format and encryption scheme View Pro happens to use today (see
 `tools/decrypt_view_pro_password.py` for the full reverse-engineered
 recipe), and Vimar could change it at any time without notice.
 
+Alternative method: VIEW Pro (Windows) cloud response
+Tested with VIEW Pro 1.17.2 and mitmproxy 12.3.1 on a By-alarm Plus
+(SAIG2) installation. Both the User UID and the Device password were
+obtained during the same authorized diagnostic session, without decrypting
+associations.json or running the decryption tool above.
+- The test used mitmweb's Local Applications mode, limited to
+  VIEWPro.Windows10.exe, with the regular HTTP/S proxy disabled and
+  the mitmproxy CA temporarily trusted by Windows.
+- The account's User UID was obtained from the sub claim of its JWT
+  using an offline decoder. Do not confuse it with puid in the cloud
+  association data: in this installation, puid identified the project,
+  and using it as the User UID caused authentication to fail.
+- The cloud association response contained the device password directly,
+  in the response from GET /ngvcloud/inst/associations on
+  api.vimar.cloud, together with the associated DUIDs. The password matching
+  the SAIG/SAIG2 gateway's DUID worked without local file decryption.
+  The order of the associated devices is not significant.
+TLS troubleshooting: local gateway connections may fail during HTTPS
+inspection because the gateways use self-signed certificates. Cloud
+requests and local gateway connections are separate. Prefer excluding
+local gateway traffic from inspection or using a trusted gateway CA;
+leave upstream certificate verification enabled. Disabling server
+certificate verification was observed to restore connectivity during the
+original test, but weakens TLS security and is not recommended.
+
+Only perform diagnostics on your own authorized account and installation.
+When finished, stop the capture, restore TLS verification and proxy
+settings, remove any temporary CA trust, and verify that VIEW Pro connects
+normally. Do not publish or retain captures containing JWTs, passwords or
+PINs. This alternative depends on undocumented cloud behavior and may
+change in future versions.
+
 ## Installation
 
 ### Via HACS
