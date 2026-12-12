@@ -17,7 +17,7 @@ import socket
 import ssl
 import string
 import struct
-from collections import deque
+from collections import Counter, deque
 from dataclasses import dataclass, field
 from typing import Any, Callable, Optional
 
@@ -197,17 +197,27 @@ def _make_ssl_context() -> ssl.SSLContext:
     return ctx
 
 
+MAX_WS_MESSAGE_BYTES = 16 * 1024 * 1024
+
+
+class _FrameError(ByAlarmConnectionError):
+    """Malformed or oversized WebSocket message."""
+
+
 def _build_ws_frame(text: str) -> bytes:
-    payload = text.encode("utf-8")
+    return _masked_frame(1, text.encode("utf-8"))
+
+
+def _masked_frame(opcode: int, payload: bytes) -> bytes:
     mask = os.urandom(4)
     masked = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
     n = len(payload)
     if n <= 125:
-        header = struct.pack("!BB", 0x81, 0x80 | n)
+        header = struct.pack("!BB", 0x80 | opcode, 0x80 | n)
     elif n <= 65535:
-        header = struct.pack("!BBH", 0x81, 0x80 | 126, n)
+        header = struct.pack("!BBH", 0x80 | opcode, 0x80 | 126, n)
     else:
-        header = struct.pack("!BBQ", 0x81, 0x80 | 127, n)
+        header = struct.pack("!BBQ", 0x80 | opcode, 0x80 | 127, n)
     return header + mask + masked
 
 
@@ -248,6 +258,7 @@ class ByAlarmClient:
         self._completed: deque[str] = deque(maxlen=64)
         self.ws_sessions = 0
         self.matched_responses = 0
+        self.ws_counts: Counter[str] = Counter()
 
         self._reader_task: Optional[asyncio.Task] = None
         self._keepalive_task: Optional[asyncio.Task] = None
@@ -273,26 +284,48 @@ class ByAlarmClient:
         if b"101" not in response.split(b"\r\n", 1)[0]:
             raise ByAlarmConnectionError(f"upgrade WebSocket fallito: {response!r}")
 
-    @staticmethod
-    async def _ws_recv(reader: asyncio.StreamReader) -> Optional[bytes]:
-        first2 = await reader.readexactly(2)
-        b0, b1 = first2[0], first2[1]
-        opcode = b0 & 0x0F
-        masked = (b1 & 0x80) != 0
-        length = b1 & 0x7F
-        if length == 126:
-            length = struct.unpack("!H", await reader.readexactly(2))[0]
-        elif length == 127:
-            length = struct.unpack("!Q", await reader.readexactly(8))[0]
-        mask_key = await reader.readexactly(4) if masked else None
-        payload = await reader.readexactly(length) if length else b""
-        if masked and mask_key:
-            payload = bytes(b ^ mask_key[i % 4] for i, b in enumerate(payload))
-        if opcode == 0x8:
-            raise ByAlarmConnectionError(f"frame di chiusura ricevuto: {payload!r}")
-        if opcode == 0x9:
-            return None
-        return payload
+    async def _ws_recv(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> bytes:
+        """Return one complete message, handling controls between fragments."""
+        fragments = None
+        # The temporary session socket is outside the persistent reader's metrics.
+        counts = self.ws_counts if reader is self._reader else Counter()
+        while True:
+            b0, b1 = await reader.readexactly(2)
+            final, opcode = bool(b0 & 0x80), b0 & 0x0F
+            length = b1 & 0x7F
+            if b0 & 0x70 or opcode not in (0, 1, 2, 8, 9, 10):
+                raise _FrameError("Unexpected WebSocket header")
+            if opcode >= 8 and (not final or length > 125 or (opcode == 8 and length == 1)):
+                raise _FrameError("Invalid WebSocket control frame")
+            if opcode < 8 and (opcode == 0) != (fragments is not None):
+                raise _FrameError("Invalid WebSocket fragment sequence")
+            if length == 126:
+                length = struct.unpack("!H", await reader.readexactly(2))[0]
+            elif length == 127:
+                length = struct.unpack("!Q", await reader.readexactly(8))[0]
+            if opcode < 8 and length + (len(fragments) if fragments is not None else 0) > MAX_WS_MESSAGE_BYTES:
+                raise _FrameError("WebSocket message too large")
+            mask = await reader.readexactly(4) if b1 & 0x80 else None
+            payload = await reader.readexactly(length)
+            if mask:
+                payload = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+            counts["frames"] += 1
+            if opcode >= 8:
+                counts[{8: "close", 9: "ping", 10: "pong"}[opcode]] += 1
+                if opcode != 10:
+                    writer.write(_masked_frame(10 if opcode == 9 else 8, payload))
+                    await asyncio.wait_for(writer.drain(), timeout=REQUEST_TIMEOUT)
+                if opcode == 8:
+                    raise ByAlarmConnectionError("WebSocket closed by peer")
+                continue
+            if fragments is None:
+                if final:
+                    return payload
+                fragments = bytearray()
+            fragments.extend(payload)
+            if final:
+                counts["fragmented_messages"] += 1
+                return bytes(fragments)
 
     async def _open_ws(self):
         """Apre TLS + handshake WebSocket; ogni errore di rete diventa ByAlarmConnectionError."""
@@ -373,19 +406,30 @@ class ByAlarmClient:
     async def _reader_loop(self):
         try:
             while not self._closing:
-                payload = await self._ws_recv(self._reader)
-                if payload is None:
-                    continue
+                payload = await self._ws_recv(self._reader, self._writer)
+                self.ws_counts["messages"] += 1
                 try:
-                    obj = json.loads(payload.decode(errors="replace"))
-                except json.JSONDecodeError:
+                    obj = json.loads(payload.decode("utf-8"))
+                except (ValueError, RecursionError):
+                    self.ws_counts["json_errors"] += 1
                     continue
                 if not isinstance(obj, dict):
+                    self.ws_counts["non_object"] += 1
                     continue
                 msgid = obj.get("msgid")
-                if not isinstance(msgid, str):
+                if type(msgid) is int:
+                    msgid = str(msgid)
+                elif not isinstance(msgid, str):
                     msgid = None
-                fut = self._pending.pop(msgid, None)
+                kind = obj.get("type")
+                # Legacy replies may omit type. Never consume a pending request
+                # for an explicitly different message type sharing its ID.
+                reply = kind in ("response", "error") or "type" not in obj
+                if kind not in ("response", "error", "request", "event", "notification"):
+                    self.ws_counts["unclassified"] += 1
+                if not reply and msgid in self._pending:
+                    self.ws_counts["id_collisions"] += 1
+                fut = self._pending.pop(msgid, None) if reply else None
                 if fut and not fut.done():
                     self._completed.append(msgid)
                     self.matched_responses += 1
@@ -397,9 +441,13 @@ class ByAlarmClient:
                         self.on_event(obj)
                     except Exception:
                         _LOGGER.warning("WebSocket event callback failed")
-        except (asyncio.IncompleteReadError, ConnectionError, OSError) as err:
+        except (asyncio.IncompleteReadError, OSError, ByAlarmConnectionError) as err:
+            if isinstance(err, _FrameError):
+                self.ws_counts["frame_errors"] += 1
             _LOGGER.debug("Connessione al gateway By-alarm interrotta: %s", err)
             self.connected = False
+            if self._writer:
+                self._writer.close()
             for fut in self._pending.values():
                 if not fut.done():
                     fut.set_exception(ByAlarmConnectionError("connessione interrotta"))
@@ -469,7 +517,7 @@ class ByAlarmClient:
             except OSError as err:
                 raise ByAlarmConnectionError(f"invio di 'session' fallito: {err!r}") from err
             try:
-                await asyncio.wait_for(self._ws_recv(reader1), timeout=10)
+                await asyncio.wait_for(self._ws_recv(reader1, writer1), timeout=10)
             except Exception:  # noqa: BLE001 - risposta ignorata, serve solo a completare la fase
                 pass
         finally:

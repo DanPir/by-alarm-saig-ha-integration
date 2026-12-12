@@ -64,7 +64,7 @@ class WebSocketObserver:
             "utc": _now(),
             "session": self.client.ws_sessions,
             "correlation": correlation,
-            "type": _label(message.get("type"), ("request", "response", "event", "notification")),
+            "type": _label(message.get("type"), ("request", "response", "error", "event", "notification")),
             "function": _label(message.get("function"), ("attach", "sfdiscovery", "doaction", "keepalive")),
             "markers": _markers(message),
         })
@@ -79,6 +79,13 @@ class WebSocketObserver:
             "connected": self.client.connected,
             "sessions": self.client.ws_sessions,
             "matched_responses": self.client.matched_responses,
+            "transport": {
+                key: self.client.ws_counts[key]
+                for key in (
+                    "frames", "messages", "fragmented_messages", "ping", "pong", "close",
+                    "frame_errors", "json_errors", "non_object", "unclassified", "id_collisions",
+                )
+            },
             "unmatched_total": sum(self.counts.values()),
             "correlations": dict(self.counts),
             "recent_snapshots_utc": list(self.snapshots),

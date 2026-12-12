@@ -17,12 +17,11 @@ class ObservationTests(unittest.IsolatedAsyncioTestCase):
         self.client.on_event = self.observer.observe
 
     async def feed(self, *messages):
-        frames = iter(json.dumps(m).encode() for m in messages)
+        frames = [json.dumps(m).encode() for m in messages]
 
-        async def receive(reader):
-            payload = next(frames, None)
-            if payload is None:
-                self.client._closing = True
+        async def receive(reader, writer):
+            payload = frames.pop(0)
+            self.client._closing = not frames
             return payload
 
         self.client._closing = False
