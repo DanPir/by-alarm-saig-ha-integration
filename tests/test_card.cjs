@@ -1,0 +1,82 @@
+// Run with node --test tests/test_card.cjs. No browser or npm packages needed.
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const vm = require("node:vm");
+const fs = require("node:fs");
+const path = require("node:path");
+
+let Card;
+vm.runInNewContext(fs.readFileSync(path.join(__dirname,
+  "../custom_components/byalarm_saig/www/byalarm-card.js"), "utf8"), {
+  HTMLElement: class {},
+  window: {},
+  customElements: { define: (_, ctor) => { Card = ctor; } },
+  document: { createElement: () => ({ tagName: "HA-ICON", style: {} }) },
+});
+
+function fixture(config = {}) {
+  const card = new Card();
+  card._buildCard = () => {};
+  card.setConfig({ entity: "panel", ...config });
+  const attributes = {};
+  card._hass = { language: "en", states: { panel: { attributes } } };
+  const buttons = {};
+  for (const mode of ["disarmed", "armed_away", "armed_night", "armed_home",
+                      "armed_vacation", "armed_custom_bypass"]) {
+    buttons[mode] = {
+      id: "option-" + mode,
+      matches: () => true,
+      icon: { style: {}, replaceWith: icon => { buttons[mode].icon = icon; } },
+      querySelector() { return this.icon; },
+      setAttribute(key, value) { this[key] = value; },
+    };
+  }
+  card._innerCard = { shadowRoot: { children: Object.values(buttons) } };
+  return { card, attributes, buttons };
+}
+
+test("SAIG2 follows the current assignments and keeps native icons", () => {
+  const { card, attributes, buttons } = fixture();
+  attributes.partial_mode_mapping = {
+    ParA: "armed_home", ParB: "armed_night", ParC: "armed_custom_bypass", ParD: "armed_vacation",
+  };
+  card._patchOptions();
+  assert.equal(buttons.armed_night.title, "Night (Partial B)");
+  assert.equal(buttons.armed_home["aria-label"], "Home (Partial A)");
+  assert.equal(buttons.armed_home.icon.icon, undefined);
+  assert.equal(buttons.armed_custom_bypass.title, "Custom bypass (Partial C)");
+  assert.equal(buttons.armed_vacation.title, "Vacation (Partial D)");
+  attributes.partial_mode_mapping = { ParA: "armed_night", ParB: "armed_home" };
+  card._hass.language = "it";
+  card._patchOptions();
+  assert.equal(buttons.armed_night.title, "Notte (Parziale A)");
+});
+
+test("overrides survive updates and warnings clear on every arm button", () => {
+  const { card, attributes, buttons } = fixture({
+    labels: { armed_night: "Sleep" }, icons: { armed_night: "mdi:bed" },
+  });
+  attributes.partial_mode_mapping = { ParA: "armed_night" };
+  attributes.zone_aperte = ["Door"];
+  attributes.zone_tamper = ["Window"];
+  card._patchOptions();
+  assert.equal(buttons.armed_night.icon.icon, "mdi:bed");
+  assert.equal(buttons.disarmed.title, "Disarmed");
+  for (const [mode, button] of Object.entries(buttons)) {
+    if (mode === "disarmed") continue;
+    assert.match(button.title, /Door.*Window/);
+    assert.equal(button.title, button["aria-label"]);
+    assert.ok(button.icon.style.color);
+  }
+  card._config.show_zones = false;
+  card._patchOptions();
+  assert.equal(buttons.armed_night.title, "Sleep");
+  assert.equal(buttons.armed_vacation.icon.style.color, "");
+});
+
+test("original SAIG keeps the perimeter icon and labels", () => {
+  const { card, buttons } = fixture();
+  card._patchOptions();
+  assert.equal(buttons.armed_home.title, "Perimetrale (INT)");
+  assert.equal(buttons.armed_home.icon.icon, "mdi:dots-square");
+});

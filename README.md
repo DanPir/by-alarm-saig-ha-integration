@@ -126,35 +126,33 @@ Settings -> Devices & services -> Add integration -> search for
 - `alarm_control_panel` entity with real-time state (updated every 30
   seconds)
 - Commands: Disarm, Full Arm (Away), Home Arm (Home), Partial Arm (Night)
-  (on By-alarm Plus: Disarm and Full Arm only, experimental, see below)
+  (on By-alarm Plus: Disarm, Full Arm and permitted partials A-D, experimental)
 - Extra attributes: open zones, tampered zones, bypassed zones, maintenance
   status
 
 ## Custom card
 
 The integration automatically registers a custom Lovelace card
-(`byalarm-card`), with readable labels instead of the standard card's
-generic "Armed Home/Away/Night".
+(`byalarm-card`) that adds tooltips and accessible labels to the native tile.
+On SAIG2, the card reads the panel's `partial_mode_mapping` attribute.
+For example, assigning Partial B to Night changes its tooltip to
+"Night (Partial B)". The native tile controls which buttons are available
+for the area. The card keeps the native SAIG2 icons.
 
 To use it, manually add a card to your dashboard (card YAML mode, or "Add
 card" -> search for "Vimar By-alarm Card" if it shows up in the list):
 
 ```yaml
 type: custom:byalarm-card
-entity: alarm_control_panel.vimar_by_alarm_sirene_2_villetta_3
+entity: alarm_control_panel.example  # Replace with your panel's entity ID
 show_zones: true
-labels:
-  disarmed: "Disarmed"
-  armed_home: "Perimeter (INT)"
-  armed_away: "Away (ON)"
-  armed_night: "Night (PAR)"
-icons:
-  armed_home: "mdi:dots-square"
 ```
 
-Labels and icons are customizable: edit the `labels`/`icons` blocks with
-whatever text/icon you prefer (only `armed_home` has a custom icon by
-default). If any zone is open or tampered, the three arm buttons (not
+Optional YAML overrides such as `labels: {armed_home: "Perimeter"}`
+or `icons: {armed_home: "mdi:dots-square"}` take precedence. They follow
+the Home Assistant mode, so remove old overrides to use automatic labels.
+Original SAIG panels keep their existing labels and Home icon.
+If any zone is open or tampered, all arm buttons (except
 Disarm) turn to the theme's warning color and their tooltip gets the list
 of affected zones appended — buttons are never disabled, since the
 protocol doesn't expose which arm mode(s) a given zone would actually

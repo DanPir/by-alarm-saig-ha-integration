@@ -171,6 +171,7 @@ class ByAlarmPanel(CoordinatorEntity[ByAlarmCoordinator], AlarmControlPanelEntit
             attrs["tempo_di_uscita"] = area.exit_time
             attrs["raw_insert_state"] = area.raw_insert_state
             attrs["available_insert_modes"] = list(area.insert_modes)
+            attrs["partial_mode_mapping"] = dict(self._partials)
             attrs["raw_area_status"] = area.raw_area_status
         attrs["zone_aperte"] = [z.name for z in zones if z.opened]
         attrs["zone_tamper"] = [z.name for z in zones if z.tamper]

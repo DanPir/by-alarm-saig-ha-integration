@@ -251,6 +251,7 @@ class TestPanels(unittest.TestCase):
                     data = status([area(21001, "A", key, "[1]", modes=modes)])
                     coord, (panel,) = setup(data, 21001, {partials.CONF_PARTIAL_MODES: mapping})
                     self.assertEqual(panel.alarm_state, S(state))
+                    self.assertEqual(panel.extra_state_attributes["partial_mode_mapping"], mapping)
                     suffix = state.removeprefix("armed_")
                     flag = getattr(AlarmControlPanelEntityFeature, "ARM_" + suffix.upper())
                     self.assertEqual(panel.supported_features, flag)
@@ -421,7 +422,7 @@ class TestPanels(unittest.TestCase):
         self.assertEqual(len(ents), 1)
         self.assertIsNone(ents[0]._attr_name)
         self.assertEqual(ents[0].alarm_state, S.ARMED_HOME)
-        for key in ("raw_insert_state", "available_insert_modes", "raw_area_status"):
+        for key in ("raw_insert_state", "available_insert_modes", "raw_area_status", "partial_mode_mapping"):
             self.assertNotIn(key, ents[0].extra_state_attributes)
 
     def test_saig_comandi_come_originale(self):

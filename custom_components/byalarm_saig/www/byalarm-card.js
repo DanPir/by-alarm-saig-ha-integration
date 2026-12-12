@@ -16,18 +16,32 @@ class ByAlarmCard extends HTMLElement {
       throw new Error("Devi specificare 'entity' (es. alarm_control_panel.vimar_by_alarm)");
     }
     this._config = config;
-    this._labels = {
+    this._legacyLabels = {
       disarmed: "Disinserito",
       armed_home: "Perimetrale (INT)",
       armed_away: "Fuori casa (ON)",
       armed_night: "Notte (PAR)",
-      ...(config.labels || {}),
-    };
-    this._icons = {
-      armed_home: "mdi:dots-square",
-      ...(config.icons || {}),
     };
     this._buildCard();
+  }
+
+  _modeLabels(mapping) {
+    if (!mapping) return this._legacyLabels;
+    const italian = this._hass.language?.startsWith("it");
+    const labels = {
+      disarmed: italian ? "Disinserito" : "Disarmed",
+      armed_away: italian ? "Fuori casa" : "Away",
+      armed_home: italian ? "Casa" : "Home",
+      armed_night: italian ? "Notte" : "Night",
+      armed_vacation: italian ? "Vacanza" : "Vacation",
+      armed_custom_bypass: italian ? "Bypass personalizzato" : "Custom bypass",
+    };
+    for (const [partial, mode] of Object.entries(mapping)) {
+      if (/^Par[A-D]$/.test(partial) && labels[mode]) {
+        labels[mode] += ` (${italian ? "Parziale" : "Partial"} ${partial.slice(-1)})`;
+      }
+    }
+    return labels;
   }
 
   async _buildCard() {
@@ -65,6 +79,8 @@ class ByAlarmCard extends HTMLElement {
   }
 
   set hass(hass) {
+    const changed = this._hass?.states[this._config?.entity] !== hass.states[this._config?.entity]
+      || this._hass?.language !== hass.language;
     this._hass = hass;
     if (this._innerCard) {
       this._innerCard.hass = hass;
@@ -74,6 +90,7 @@ class ByAlarmCard extends HTMLElement {
       // ad ogni aggiornamento di stato, perdendo le nostre patch: le
       // riapplichiamo quindi ad ogni update (sono idempotenti ed economiche).
       this._applyPatches();
+      if (changed) this._schedulePatch();
     }
   }
 
@@ -91,13 +108,13 @@ class ByAlarmCard extends HTMLElement {
    * con "features" nidifica piu' livelli di componenti) le opzioni della
    * fila di inserimento (ha-control-select le rende come
    * `[role="radio"] id="option-<mode>"`, dove <mode> combacia con le chiavi
-   * di `this._labels`/`this._icons`) e ne sovrascrive title/aria-label,
+   * di `labels`/`icons`) e ne sovrascrive title/aria-label,
    * dove configurata l'icona, e - se ci sono zone aperte/tamper - colora
    * l'icona dei pulsanti di inserimento (non "Disinserito") di arancione,
    * aggiungendo l'elenco delle zone al tooltip. Il protocollo non espone
    * quali zone blocchino quale specifica modalita' (verificato via dump
    * live della discovery: nessun campo di raggruppamento), quindi l'avviso
-   * e' lo stesso su tutti e tre i pulsanti di inserimento, senza
+   * e' lo stesso su tutti i pulsanti di inserimento, senza
    * disabilitarli. Usare l'id invece dell'icona per il riconoscimento
    * della modalita' e' necessario perche' le icone native qui sono
    * renderizzate con un path SVG raw (nessun attributo "icon" leggibile).
@@ -110,11 +127,15 @@ class ByAlarmCard extends HTMLElement {
     if (!options.length) return false;
 
     const stateObj = this._hass?.states[this._config.entity];
+    if (!stateObj || stateObj.state === "unavailable") return false;
+    const mapping = stateObj.attributes.partial_mode_mapping;
+    const labels = this._modeLabels(mapping);
+    const italian = !mapping || this._hass.language?.startsWith("it");
     const openZones = (this._config.show_zones !== false && stateObj?.attributes.zone_aperte) || [];
     const tamperZones = (this._config.show_zones !== false && stateObj?.attributes.zone_tamper) || [];
     const warningParts = [];
-    if (openZones.length) warningParts.push(`Zone aperte: ${openZones.join(", ")}`);
-    if (tamperZones.length) warningParts.push(`Zone in tamper: ${tamperZones.join(", ")}`);
+    if (openZones.length) warningParts.push(`${italian ? "Zone aperte" : "Open zones"}: ${openZones.join(", ")}`);
+    if (tamperZones.length) warningParts.push(`${italian ? "Zone in tamper" : "Tampered zones"}: ${tamperZones.join(", ")}`);
     const warningText = warningParts.join(" · ");
 
     let labeled = 0;
@@ -123,7 +144,8 @@ class ByAlarmCard extends HTMLElement {
       const isArmButton = mode !== "disarmed";
       const showWarning = isArmButton && warningText.length > 0;
 
-      const iconName = this._icons[mode];
+      const iconName = this._config.icons?.[mode] ??
+        (!mapping && mode === "armed_home" ? "mdi:dots-square" : null);
       if (iconName) {
         const currentIcon = optEl.querySelector("ha-svg-icon, ha-icon");
         const alreadyPatched = currentIcon && currentIcon.tagName === "HA-ICON" && currentIcon.icon === iconName;
@@ -134,7 +156,7 @@ class ByAlarmCard extends HTMLElement {
         }
       }
 
-      const label = this._labels[mode];
+      const label = this._config.labels?.[mode] ?? labels[mode];
       if (label) {
         const finalLabel = showWarning ? `${label} — ${warningText}` : label;
         optEl.title = finalLabel;
