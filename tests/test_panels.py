@@ -1,6 +1,8 @@
 """Prove della logica dei pannelli multi-area, con controfigure minime delle classi di Home Assistant."""
 import asyncio
 import enum
+import itertools
+import json
 import importlib.util
 import os
 import sys
@@ -21,6 +23,7 @@ def _mod(name, **attrs):
 # --- controfigure di homeassistant ---------------------------------------------------------
 class AlarmControlPanelState(str, enum.Enum):
     DISARMED = "disarmed"; ARMED_AWAY = "armed_away"; ARMED_HOME = "armed_home"
+    ARMED_VACATION = "armed_vacation"; ARMED_CUSTOM_BYPASS = "armed_custom_bypass"
     ARMED_NIGHT = "armed_night"; TRIGGERED = "triggered"; ARMING = "arming"; DISARMING = "disarming"
 
 
@@ -29,7 +32,7 @@ class HomeAssistantError(Exception):
 
 
 class AlarmControlPanelEntityFeature(enum.IntFlag):
-    ARM_HOME = 1; ARM_AWAY = 2; ARM_NIGHT = 4
+    ARM_HOME = 1; ARM_AWAY = 2; ARM_NIGHT = 4; ARM_VACATION = 8; ARM_CUSTOM_BYPASS = 16
 
 
 class CoordinatorEntity:
@@ -83,6 +86,7 @@ def _load(sub):
     return m
 
 
+partials = _load("partial_modes")
 api = _load("api"); const = _load("const"); coord_mod = _load("coordinator"); acp = _load("alarm_control_panel")
 S = AlarmControlPanelState
 
@@ -129,16 +133,19 @@ class FailingCoord(FakeCoord):
 
 
 class Entry:
+    options = {}
     data = {const.CONF_DUID: "TESTDUID000001"}
     title = "Vimar By-alarm"
     entry_id = "e1"
 
 
-def setup(data, first_idsf):
+def setup(data, first_idsf, options=None):
     coord = FakeCoord(data, first_idsf)
     hass = types.SimpleNamespace(data={const.DOMAIN: {"e1": coord}})
     out = []
-    asyncio.run(acp.async_setup_entry(hass, Entry(), out.extend))
+    entry = Entry()
+    entry.options = options or {}
+    asyncio.run(acp.async_setup_entry(hass, entry, out.extend))
     return coord, out
 
 
@@ -233,8 +240,43 @@ class TestPanels(unittest.TestCase):
         self.assertIsNone(attrs["raw_area_status"])
         self.assertEqual(attrs["available_insert_modes"], [])
 
+    def test_every_partial_assignment_round_trip(self):
+        defaults = partials.DEFAULT_MODES
+        for permutation in itertools.permutations(defaults.values()):
+            mapping = partials.assign_modes(defaults, dict(zip(defaults, permutation)))
+            self.assertEqual(tuple(mapping.values()), permutation)
+            for key, state in mapping.items():
+                with self.subTest(mapping=mapping, partial=key):
+                    modes = json.dumps([{"mode": key}])
+                    data = status([area(21001, "A", key, "[1]", modes=modes)])
+                    coord, (panel,) = setup(data, 21001, {partials.CONF_PARTIAL_MODES: mapping})
+                    self.assertEqual(panel.alarm_state, S(state))
+                    suffix = state.removeprefix("armed_")
+                    flag = getattr(AlarmControlPanelEntityFeature, "ARM_" + suffix.upper())
+                    self.assertEqual(panel.supported_features, flag)
+                    asyncio.run(getattr(panel, "async_alarm_arm_" + suffix)())
+                    self.assertEqual(coord.calls, [("arm", key, 21001)])
+                    panel._handle_coordinator_update()
+                    self.assertEqual(panel.alarm_state, S(state))
+
+    def test_partial_options_and_area_permissions(self):
+        data = status([area(21001, "A", "Dis", "[1]", modes='[{"mode":"ParC"}]'),
+                       area(21002, "B", "Dis", "[2]", modes='[{"mode":"ParA"}]')])
+        self.assertEqual(partials.available_partials(data), ["ParA", "ParC"])
+        mapping = partials.assign_modes(partials.DEFAULT_MODES, {"ParA": "armed_home"})
+        self.assertEqual(mapping["ParB"], "armed_night")
+        coord, (first, second) = setup(data, 21001, {partials.CONF_PARTIAL_MODES: mapping})
+        with self.assertRaises(HomeAssistantError):
+            asyncio.run(first.async_alarm_arm_home())
+        asyncio.run(second.async_alarm_arm_home())
+        self.assertEqual(coord.calls, [("arm", "ParA", 21002)])
+        for changes in ({"ParA": "armed_home", "ParC": "armed_home"}, {"ParA": "armed_away"}):
+            with self.assertRaises(ValueError):
+                partials.assign_modes(mapping, changes)
+
     def test_partial_a_read_only_and_other_partials(self):
-        for mode, expected in (("ParA", S.ARMED_NIGHT), ("ParB", None), ("ParC", None), ("ParD", None)):
+        for mode, expected in (("ParA", S.ARMED_NIGHT), ("ParB", S.ARMED_HOME),
+                               ("ParC", S.ARMED_VACATION), ("ParD", S.ARMED_CUSTOM_BYPASS)):
             with self.subTest(mode=mode):
                 coord, (panel,) = setup(status([area(21001, "A", mode, "[1]")]), 21001)
                 self.assertEqual(panel.alarm_state, expected)

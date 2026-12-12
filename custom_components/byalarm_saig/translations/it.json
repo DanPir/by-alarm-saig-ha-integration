@@ -1,4 +1,26 @@
 {
+  "options": {
+    "step": {
+      "init": {
+        "title": "Modalità di inserimento parziale",
+        "description": "Scegli una modalità diversa per ogni parziale, valida per tutte le aree. Se scegli la modalità di un parziale nascosto, le due modalità si scambiano. Verifica le automazioni dopo le modifiche.",
+        "data": {
+          "ParA": "Parziale A",
+          "ParB": "Parziale B",
+          "ParC": "Parziale C",
+          "ParD": "Parziale D"
+        }
+      }
+    },
+    "error": {
+      "invalid_modes": "Seleziona una modalità diversa per ogni parziale."
+    },
+    "abort": {
+      "unavailable": "Dati del gateway non disponibili.",
+      "no_partials": "Nessun parziale SAIG2 disponibile per questo utente.",
+      "modes_changed": "Modalità disponibili cambiate. Riapri le opzioni."
+    }
+  },
   "config": {
     "step": {
       "user": {

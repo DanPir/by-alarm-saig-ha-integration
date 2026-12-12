@@ -263,7 +263,7 @@ automatically:
   `arming`, and the attributes `stato_area` (`SFE_State_AreaStatus`:
   `Burglar`, `Technical`, `Memory`) and `tempo_di_uscita` expose the raw area
   status
-- **experimental** Disarm / Full Arm (Away) per area, sent as
+- **experimental** Disarm, Full Arm (Away) and Partial A-D per area, sent as
   `SFE_Cmd_Insert` with the JSON value used by the Vimar VIEW app
   (`{"mode":"Tot","special":false,"forced":false,"inhibitZones":false}`).
   The panel only offers the modes the gateway lists in
@@ -291,6 +291,26 @@ automatically:
 
 ## Arming mode mapping
 
+For **By-alarm Plus (SAIG2)**, Full Arm always maps to Away. Defaults:
+
+| Partial | Home Assistant mode |
+|---|---|
+| A | Night |
+| B | Home |
+| C | Vacation |
+| D | Custom bypass |
+
+Use **Settings > Devices & services > Vimar By-alarm (SAIG) > Configure**
+to assign a different native mode to each available partial. The form lists
+partials allowed in at least one area. Assignments apply to the whole gateway.
+Choosing a mode held by a hidden partial swaps the two assignments.
+Each area offers only its permitted commands, even when it reports a different
+active partial. Changing the mapping reloads the integration and affects
+both reported states and actions. Review existing automations before switching.
+Custom bypass is a Home Assistant mode here and does not request zone exclusion.
+
+For **original SAIG** gateways, the mapping remains fixed:
+
 | By-alarm mode | Home Assistant state |
 |---|---|
 | Totale | Armed Away |
@@ -301,7 +321,8 @@ automatically:
 
 - On By-alarm Plus, arming and disarming from Home Assistant are
   experimental (the format comes from the Vimar VIEW app, tested so far
-  on one system only); partial modes (`ParA`-`ParD`), immediate activation,
+  on a limited number of systems). Partial A has been tested on hardware.
+  Partials B-D have only been tested offline. Immediate activation,
   forced arming and zone exclusion are not supported yet
 - The device password saved by VIEW Pro was stable in testing, but the
   gateway could theoretically regenerate it: if that happens, it would need
