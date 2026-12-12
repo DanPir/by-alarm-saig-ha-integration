@@ -213,6 +213,43 @@ class TestPanels(unittest.TestCase):
             asyncio.run(ents[1].async_alarm_arm_home())
         self.assertEqual(len(coord.calls), 2)
 
+    def test_partial_a_read_only_and_other_partials(self):
+        for mode, expected in (("ParA", S.ARMED_NIGHT), ("ParB", None), ("ParC", None), ("ParD", None)):
+            with self.subTest(mode=mode):
+                coord, (panel,) = setup(status([area(21001, "A", mode, "[1]")]), 21001)
+                self.assertEqual(panel.alarm_state, expected)
+                self.assertEqual(panel.supported_features, 0)
+                with self.assertRaises(HomeAssistantError):
+                    asyncio.run(panel.async_alarm_arm_night())
+                self.assertEqual(coord.calls, [])
+
+    def test_partial_a_permissions_and_confirmation(self):
+        blocks = [
+            area(21001, "A", "Dis", "[1]", modes=MODES_DIS_TOT),
+            area(21002, "B", "Dis", "[2]", modes='[{"mode":"ParA"}]'),
+            area(21003, "C", "Dis", "[3]", modes='[{"mode":"Tot"},{"mode":"ParA"}]'),
+        ]
+        coord, (first, second, third) = setup(status(blocks), 21001)
+        F = AlarmControlPanelEntityFeature
+        self.assertEqual(first.supported_features, F.ARM_AWAY)
+        self.assertEqual(second.supported_features, F.ARM_NIGHT)
+        self.assertEqual(third.supported_features, F.ARM_AWAY | F.ARM_NIGHT)
+        with self.assertRaises(HomeAssistantError):
+            asyncio.run(first.async_alarm_arm_night())
+        asyncio.run(second.async_alarm_arm_night())
+        self.assertEqual(coord.calls, [("arm", "ParA", 21002)])
+        second._handle_coordinator_update()
+        self.assertEqual(second.alarm_state, S.ARMING)
+        blocks[1] = area(21002, "B", "ParA", "[2]")
+        coord.data = status(blocks)
+        second._handle_coordinator_update()
+        self.assertEqual(second.alarm_state, S.ARMED_NIGHT)
+
+    def test_partial_a_state_priority(self):
+        for kwargs, expected in (({"exit_time": "True"}, S.ARMING), ({"area_status": "[Burglar]"}, S.TRIGGERED)):
+            _, (panel,) = setup(status([area(21001, "A", "ParA", "[1]", **kwargs)]), 21001)
+            self.assertEqual(panel.alarm_state, expected)
+
     def test_stato_in_corso_fino_alla_conferma(self):
         blocks = [area(21001, "Area A", "Dis", "[1,2]", modes=MODES_DIS_TOT)]
         coord, ents = setup(status(blocks), 21001)
@@ -332,6 +369,8 @@ class TestPanels(unittest.TestCase):
         asyncio.run(ents[0].async_alarm_arm_away())
         asyncio.run(ents[0].async_alarm_disarm())
         self.assertEqual(coord.calls, [("arm", "Tot", 5), ("disarm", 5)])
+        asyncio.run(ents[0].async_alarm_arm_night())
+        self.assertEqual(coord.calls[-1], ("arm", "Par", 5))
 
 
 class TestComandoSaig2(unittest.TestCase):

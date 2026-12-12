@@ -101,9 +101,12 @@ class ByAlarmPanel(CoordinatorEntity[ByAlarmCoordinator], AlarmControlPanelEntit
     def supported_features(self) -> AlarmControlPanelEntityFeature:
         modes = self._saig2_modes()
         if modes is not None:
+            features = AlarmControlPanelEntityFeature(0)
             if "Tot" in modes:
-                return AlarmControlPanelEntityFeature.ARM_AWAY
-            return AlarmControlPanelEntityFeature(0)
+                features |= AlarmControlPanelEntityFeature.ARM_AWAY
+            if "ParA" in modes:
+                features |= AlarmControlPanelEntityFeature.ARM_NIGHT
+            return features
         return (
             AlarmControlPanelEntityFeature.ARM_HOME
             | AlarmControlPanelEntityFeature.ARM_AWAY
@@ -133,6 +136,8 @@ class ByAlarmPanel(CoordinatorEntity[ByAlarmCoordinator], AlarmControlPanelEntit
             return AlarmControlPanelState.DISARMING if self._pending[0] == "Dis" else AlarmControlPanelState.ARMING
         if area.exit_time and area.insert != "Dis":  # By-alarm Plus: tempo di uscita in corso
             return AlarmControlPanelState.ARMING
+        if status.saig2 and area.insert == "ParA":
+            return AlarmControlPanelState.ARMED_NIGHT
         return _STATE_MAP.get(area.insert)
 
     @callback
@@ -186,8 +191,9 @@ class ByAlarmPanel(CoordinatorEntity[ByAlarmCoordinator], AlarmControlPanelEntit
         await self._run_command("Int", self.coordinator.async_arm("Int", self._area_idsf))
 
     async def async_alarm_arm_night(self, code: str | None = None) -> None:
-        self._check_saig2_mode("Par")
-        await self._run_command("Par", self.coordinator.async_arm("Par", self._area_idsf))
+        mode = "ParA" if self._saig2_modes() is not None else "Par"
+        self._check_saig2_mode(mode)
+        await self._run_command(mode, self.coordinator.async_arm(mode, self._area_idsf))
 
     def _check_saig2_mode(self, mode: str) -> None:
         """By-alarm Plus: niente comando al gateway se il modo non e' ammesso per il codice utente."""
