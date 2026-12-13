@@ -1,4 +1,26 @@
 {
+  "options": {
+    "step": {
+      "init": {
+        "title": "Partial arming modes",
+        "description": "Choose a different mode for each partial across all areas. Choosing a mode assigned to a hidden partial swaps their assignments. Check existing automations after changes.",
+        "data": {
+          "ParA": "Partial A",
+          "ParB": "Partial B",
+          "ParC": "Partial C",
+          "ParD": "Partial D"
+        }
+      }
+    },
+    "error": {
+      "invalid_modes": "Select a different mode for each partial."
+    },
+    "abort": {
+      "unavailable": "Gateway data unavailable.",
+      "no_partials": "No SAIG2 partials available for this user.",
+      "modes_changed": "Available modes changed. Reopen options."
+    }
+  },
   "config": {
     "step": {
       "user": {

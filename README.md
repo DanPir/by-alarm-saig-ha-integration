@@ -69,6 +69,38 @@ storage format and encryption scheme View Pro happens to use today (see
 `tools/decrypt_view_pro_password.py` for the full reverse-engineered
 recipe), and Vimar could change it at any time without notice.
 
+Alternative method: VIEW Pro (Windows) cloud response
+Tested with VIEW Pro 1.17.2 and mitmproxy 12.3.1 on a By-alarm Plus
+(SAIG2) installation. Both the User UID and the Device password were
+obtained during the same authorized diagnostic session, without decrypting
+associations.json or running the decryption tool above.
+- The test used mitmweb's Local Applications mode, limited to
+  VIEWPro.Windows10.exe, with the regular HTTP/S proxy disabled and
+  the mitmproxy CA temporarily trusted by Windows.
+- The account's User UID was obtained from the sub claim of its JWT
+  using an offline decoder. Do not confuse it with puid in the cloud
+  association data: in this installation, puid identified the project,
+  and using it as the User UID caused authentication to fail.
+- The cloud association response contained the device password directly,
+  in the response from GET /ngvcloud/inst/associations on
+  api.vimar.cloud, together with the associated DUIDs. The password matching
+  the SAIG/SAIG2 gateway's DUID worked without local file decryption.
+  The order of the associated devices is not significant.
+TLS troubleshooting: local gateway connections may fail during HTTPS
+inspection because the gateways use self-signed certificates. Cloud
+requests and local gateway connections are separate. Prefer excluding
+local gateway traffic from inspection or using a trusted gateway CA;
+leave upstream certificate verification enabled. Disabling server
+certificate verification was observed to restore connectivity during the
+original test, but weakens TLS security and is not recommended.
+
+Only perform diagnostics on your own authorized account and installation.
+When finished, stop the capture, restore TLS verification and proxy
+settings, remove any temporary CA trust, and verify that VIEW Pro connects
+normally. Do not publish or retain captures containing JWTs, passwords or
+PINs. This alternative depends on undocumented cloud behavior and may
+change in future versions.
+
 ## Installation
 
 ### Via HACS
@@ -94,35 +126,33 @@ Settings -> Devices & services -> Add integration -> search for
 - `alarm_control_panel` entity with real-time state (updated every 30
   seconds)
 - Commands: Disarm, Full Arm (Away), Home Arm (Home), Partial Arm (Night)
-  (on By-alarm Plus: Disarm and Full Arm only, experimental, see below)
+  (on By-alarm Plus: Disarm, Full Arm and permitted partials A-D, experimental)
 - Extra attributes: open zones, tampered zones, bypassed zones, maintenance
   status
 
 ## Custom card
 
 The integration automatically registers a custom Lovelace card
-(`byalarm-card`), with readable labels instead of the standard card's
-generic "Armed Home/Away/Night".
+(`byalarm-card`) that adds tooltips and accessible labels to the native tile.
+On SAIG2, the card reads the panel's `partial_mode_mapping` attribute.
+For example, assigning Partial B to Night changes its tooltip to
+"Night (Partial B)". The native tile controls which buttons are available
+for the area. The card keeps the native SAIG2 icons.
 
 To use it, manually add a card to your dashboard (card YAML mode, or "Add
 card" -> search for "Vimar By-alarm Card" if it shows up in the list):
 
 ```yaml
 type: custom:byalarm-card
-entity: alarm_control_panel.vimar_by_alarm_sirene_2_villetta_3
+entity: alarm_control_panel.example  # Replace with your panel's entity ID
 show_zones: true
-labels:
-  disarmed: "Disarmed"
-  armed_home: "Perimeter (INT)"
-  armed_away: "Away (ON)"
-  armed_night: "Night (PAR)"
-icons:
-  armed_home: "mdi:dots-square"
 ```
 
-Labels and icons are customizable: edit the `labels`/`icons` blocks with
-whatever text/icon you prefer (only `armed_home` has a custom icon by
-default). If any zone is open or tampered, the three arm buttons (not
+Optional YAML overrides such as `labels: {armed_home: "Perimeter"}`
+or `icons: {armed_home: "mdi:dots-square"}` take precedence. They follow
+the Home Assistant mode, so remove old overrides to use automatic labels.
+Original SAIG panels keep their existing labels and Home icon.
+If any zone is open or tampered, all arm buttons (except
 Disarm) turn to the theme's warning color and their tooltip gets the list
 of affected zones appended — buttons are never disabled, since the
 protocol doesn't expose which arm mode(s) a given zone would actually
@@ -231,7 +261,7 @@ automatically:
   `arming`, and the attributes `stato_area` (`SFE_State_AreaStatus`:
   `Burglar`, `Technical`, `Memory`) and `tempo_di_uscita` expose the raw area
   status
-- **experimental** Disarm / Full Arm (Away) per area, sent as
+- **experimental** Disarm, Full Arm (Away) and Partial A-D per area, sent as
   `SFE_Cmd_Insert` with the JSON value used by the Vimar VIEW app
   (`{"mode":"Tot","special":false,"forced":false,"inhibitZones":false}`).
   The panel only offers the modes the gateway lists in
@@ -259,6 +289,26 @@ automatically:
 
 ## Arming mode mapping
 
+For **By-alarm Plus (SAIG2)**, Full Arm always maps to Away. Defaults:
+
+| Partial | Home Assistant mode |
+|---|---|
+| A | Night |
+| B | Home |
+| C | Vacation |
+| D | Custom bypass |
+
+Use **Settings > Devices & services > Vimar By-alarm (SAIG) > Configure**
+to assign a different native mode to each available partial. The form lists
+partials allowed in at least one area. Assignments apply to the whole gateway.
+Choosing a mode held by a hidden partial swaps the two assignments.
+Each area offers only its permitted commands, even when it reports a different
+active partial. Changing the mapping reloads the integration and affects
+both reported states and actions. Review existing automations before switching.
+Custom bypass is a Home Assistant mode here and does not request zone exclusion.
+
+For **original SAIG** gateways, the mapping remains fixed:
+
 | By-alarm mode | Home Assistant state |
 |---|---|
 | Totale | Armed Away |
@@ -269,7 +319,8 @@ automatically:
 
 - On By-alarm Plus, arming and disarming from Home Assistant are
   experimental (the format comes from the Vimar VIEW app, tested so far
-  on one system only); partial modes (`ParA`-`ParD`), immediate activation,
+  on a limited number of systems). Partial A has been tested on hardware.
+  Partials B-D have only been tested offline. Immediate activation,
   forced arming and zone exclusion are not supported yet
 - The device password saved by VIEW Pro was stable in testing, but the
   gateway could theoretically regenerate it: if that happens, it would need

@@ -1,16 +1,4 @@
-"""Entita alarm_control_panel per il gateway Vimar By-alarm (SAIG).
-
-Mappatura dei modi di inserimento (scelta ragionevole, personalizzabile in
-futuro): Totale->Away, Interno->Home (esclude i sensori di movimento interni,
-adatto a restare in casa), Parziale->Night.
-
-Variante "plus": un pannello per ogni area letta dal gateway (By-alarm Plus
-con piu' aree). Il pannello della prima area mantiene lo stesso unique_id
-dell'integrazione originale. Sulla By-alarm Plus (blocchi Saig2) l'area ha un solo
-comando, SFE_Cmd_Insert, e i modi ammessi per il codice utente in SFE_AvailableInsertMode:
-il pannello offre solo quelli (Totale -> Away; i parziali A-D non sono ancora gestiti).
-Senza permessi di comando l'elenco e' vuoto e il pannello resta in sola lettura.
-"""
+"""Alarm panels with per-area permissions and configurable SAIG2 partials."""
 from __future__ import annotations
 
 import logging
@@ -31,6 +19,14 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from .api import AREA_STATE_MEMORY, ZONE_ALARM_MEMORY, AreaStatus, ByAlarmError
 from .const import CONF_DUID, CONFIRM_TIMEOUT, DOMAIN
 from .coordinator import ByAlarmCoordinator
+from .partial_modes import CONF_PARTIAL_MODES, DEFAULT_MODES
+
+_PARTIAL_FEATURES = {
+    "armed_night": AlarmControlPanelEntityFeature.ARM_NIGHT,
+    "armed_home": AlarmControlPanelEntityFeature.ARM_HOME,
+    "armed_vacation": AlarmControlPanelEntityFeature.ARM_VACATION,
+    "armed_custom_bypass": AlarmControlPanelEntityFeature.ARM_CUSTOM_BYPASS,
+}
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -74,6 +70,7 @@ class ByAlarmPanel(CoordinatorEntity[ByAlarmCoordinator], AlarmControlPanelEntit
     ) -> None:
         super().__init__(coordinator)
         self._entry = entry
+        self._partials = entry.options.get(CONF_PARTIAL_MODES, DEFAULT_MODES)
         self._area_idsf = area_idsf
         self._multi = multi
         # comando appena mandato: (stato atteso "Dis"/"Tot"/..., scadenza) finche' la centrale non conferma
@@ -101,9 +98,13 @@ class ByAlarmPanel(CoordinatorEntity[ByAlarmCoordinator], AlarmControlPanelEntit
     def supported_features(self) -> AlarmControlPanelEntityFeature:
         modes = self._saig2_modes()
         if modes is not None:
+            features = AlarmControlPanelEntityFeature(0)
             if "Tot" in modes:
-                return AlarmControlPanelEntityFeature.ARM_AWAY
-            return AlarmControlPanelEntityFeature(0)
+                features |= AlarmControlPanelEntityFeature.ARM_AWAY
+            for partial, state in self._partials.items():
+                if partial in modes:
+                    features |= _PARTIAL_FEATURES[state]
+            return features
         return (
             AlarmControlPanelEntityFeature.ARM_HOME
             | AlarmControlPanelEntityFeature.ARM_AWAY
@@ -133,6 +134,8 @@ class ByAlarmPanel(CoordinatorEntity[ByAlarmCoordinator], AlarmControlPanelEntit
             return AlarmControlPanelState.DISARMING if self._pending[0] == "Dis" else AlarmControlPanelState.ARMING
         if area.exit_time and area.insert != "Dis":  # By-alarm Plus: tempo di uscita in corso
             return AlarmControlPanelState.ARMING
+        if status.saig2 and area.insert in self._partials:
+            return AlarmControlPanelState(self._partials[area.insert])
         return _STATE_MAP.get(area.insert)
 
     @callback
@@ -166,6 +169,10 @@ class ByAlarmPanel(CoordinatorEntity[ByAlarmCoordinator], AlarmControlPanelEntit
             attrs["zone_in_memoria"] = in_memoria
             attrs["stato_area"] = area.area_states  # "Burglar" (intrusione), "Technical" (tecnico), "Memory"
             attrs["tempo_di_uscita"] = area.exit_time
+            attrs["raw_insert_state"] = area.raw_insert_state
+            attrs["available_insert_modes"] = list(area.insert_modes)
+            attrs["partial_mode_mapping"] = dict(self._partials)
+            attrs["raw_area_status"] = area.raw_area_status
         attrs["zone_aperte"] = [z.name for z in zones if z.opened]
         attrs["zone_tamper"] = [z.name for z in zones if z.tamper]
         attrs["zone_escluse"] = [z.name for z in zones if z.excluded]
@@ -182,12 +189,25 @@ class ByAlarmPanel(CoordinatorEntity[ByAlarmCoordinator], AlarmControlPanelEntit
         await self._run_command("Tot", self.coordinator.async_arm("Tot", self._area_idsf))
 
     async def async_alarm_arm_home(self, code: str | None = None) -> None:
-        self._check_saig2_mode("Int")
-        await self._run_command("Int", self.coordinator.async_arm("Int", self._area_idsf))
+        await self._arm_partial("armed_home", "Int")
 
     async def async_alarm_arm_night(self, code: str | None = None) -> None:
-        self._check_saig2_mode("Par")
-        await self._run_command("Par", self.coordinator.async_arm("Par", self._area_idsf))
+        await self._arm_partial("armed_night", "Par")
+
+    async def async_alarm_arm_vacation(self, code: str | None = None) -> None:
+        await self._arm_partial("armed_vacation")
+
+    async def async_alarm_arm_custom_bypass(self, code: str | None = None) -> None:
+        await self._arm_partial("armed_custom_bypass")
+
+    async def _arm_partial(self, state: str, legacy: str | None = None) -> None:
+        mode = legacy
+        if self._saig2_modes() is not None:
+            mode = next((key for key, value in self._partials.items() if value == state), None)
+        if mode is None:
+            raise HomeAssistantError(f"Unsupported alarm mode: {state}")
+        self._check_saig2_mode(mode)
+        await self._run_command(mode, self.coordinator.async_arm(mode, self._area_idsf))
 
     def _check_saig2_mode(self, mode: str) -> None:
         """By-alarm Plus: niente comando al gateway se il modo non e' ammesso per il codice utente."""

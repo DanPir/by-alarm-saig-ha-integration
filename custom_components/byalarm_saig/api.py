@@ -103,6 +103,8 @@ class AreaStatus:
     insert_modes: dict = field(default_factory=dict)  # Saig2: modo -> {"specialAllowed", "forcedAllowed", ...}
     exit_time: bool = False  # Saig2: tempo di uscita in corso (SFE_State_ExitTimeBuzzer)
     area_states: list = field(default_factory=list)  # Saig2: SFE_State_AreaStatus, es. ["Burglar", "Memory"]
+    raw_insert_state: str | None = None
+    raw_area_status: str | None = None
 
 
 @dataclass
@@ -584,7 +586,9 @@ class ByAlarmClient:
             elif sstype in ("SS_Area", "SS_Area_Saig2"):
                 if sstype == "SS_Area_Saig2":
                     status.saig2 = True
-                insert = get_elem(elements, "SFE_State_Insert") or "Dis"
+                raw_insert_state = get_elem(elements, "SFE_State_Insert")
+                raw_area_status = get_elem(elements, "SFE_State_AreaStatus")
+                insert = raw_insert_state or "Dis"
                 try:
                     zone_ids = json.loads(get_elem(elements, "SFE_State_Zones") or "[]")
                 except json.JSONDecodeError:
@@ -598,13 +602,15 @@ class ByAlarmClient:
                                     if isinstance(m, dict) and "mode" in m}
                 except (json.JSONDecodeError, TypeError):
                     insert_modes = {}
-                area_states = _parse_area_states(get_elem(elements, "SFE_State_AreaStatus")) if sstype == "SS_Area_Saig2" else []
+                area_states = _parse_area_states(raw_area_status) if sstype == "SS_Area_Saig2" else []
                 status.areas.append(AreaStatus(
                     idsf=block.get("idsf"),
                     name=block.get("name", ""),
                     insert=insert,
                     armed=insert != "Dis",
-                    status=get_elem(elements, "SFE_State_Status") or get_elem(elements, "SFE_State_AreaStatus") or "",
+                    status=get_elem(elements, "SFE_State_Status") or raw_area_status or "",
+                    raw_insert_state=raw_insert_state,
+                    raw_area_status=raw_area_status,
                     zone_alarms=zone_alarms,
                     zone_ids=zone_ids,
                     alarm=sstype == "SS_Area_Saig2" and _saig2_area_alarm(area_states, zone_alarms, insert),

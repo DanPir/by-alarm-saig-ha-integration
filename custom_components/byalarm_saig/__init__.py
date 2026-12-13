@@ -1,6 +1,7 @@
 """Integrazione Home Assistant per il gateway Vimar By-alarm (SAIG)."""
 from __future__ import annotations
 
+import hashlib
 import logging
 from pathlib import Path
 
@@ -50,7 +51,10 @@ async def _async_register_card(hass: HomeAssistant) -> None:
     # scaricare la nuova card ad ogni aggiornamento invece di continuare a
     # servire una copia in cache obsoleta.
     integration = await async_get_integration(hass, DOMAIN)
-    resource_url = f"{CARD_URL_PATH}?v={integration.version}"
+    # Branch builds can change the card without changing the manifest version.
+    card_bytes = await hass.async_add_executor_job((www_dir / "byalarm-card.js").read_bytes)
+    revision = hashlib.sha256(card_bytes).hexdigest()[:12]
+    resource_url = f"{CARD_URL_PATH}?v={integration.version}&rev={revision}"
 
     # Durante l'avvio di Home Assistant lo storage delle risorse Lovelace
     # potrebbe non essere ancora completamente caricato quando questa
