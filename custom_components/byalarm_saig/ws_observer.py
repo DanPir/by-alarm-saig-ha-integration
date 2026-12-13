@@ -108,6 +108,7 @@ class WebSocketObserver:
             "collected_utc": _now(),
             "connected": self.client.connected,
             "sessions": self.client.ws_sessions,
+            "last_arm_rejection": self.client.last_arm_rejection,
             "matched_responses": self.client.matched_responses,
             "live_push": {
                 "enabled": self.live_enabled,

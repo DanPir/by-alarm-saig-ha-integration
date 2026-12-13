@@ -19,6 +19,7 @@ import string
 import struct
 from collections import Counter, deque
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from typing import Any, Callable, Optional
 
 from cryptography.hazmat.primitives.asymmetric import padding
@@ -70,10 +71,58 @@ ERROR_MESSAGES = {
 }
 
 
+# Only protocol labels can appear in diagnostics. Unknown keys may themselves be private.
+_REJECTION_FIELDS = frozenset({
+    "result", "args", "params", "data", "details", "detail", "errors", "errorinfo",
+    "errorcode", "reason", "message", "code", "value", "elements", "idsf", "sfetype",
+    "zone", "zones", "zoneid", "zoneids", "openzones", "openedzones", "activezones",
+    "blockingzones", "blockedzones", "sfe_state_opened", "sfe_state_zones",
+})
+
+
+def _rejection_shape(response: dict) -> dict:
+    """Summarize bounded samples, including JSON encoded inside protocol strings."""
+    remaining = 64
+
+    def shape(value, depth):
+        nonlocal remaining
+        if depth > 6 or not remaining:
+            return "truncated"
+        remaining -= 1
+        if isinstance(value, dict):
+            fields = {}
+            unknown = 0
+            for key, child in value.items():
+                if depth == 0 and key in ("source", "target", "token", "msgid", "type", "function", "error"):
+                    continue
+                label = key.lower() if len(key) <= 40 else ""
+                if label in _REJECTION_FIELDS:
+                    fields[label] = shape(child, depth + 1)
+                else:
+                    unknown += 1
+            if unknown:
+                fields["unknown_count"] = unknown
+            return fields
+        if isinstance(value, list):
+            return {"count": len(value), "sample_types": [shape(v, depth + 1) for v in value[:3]]}
+        if isinstance(value, str):
+            if len(value) <= 4096 and value.lstrip().startswith(("[", "{")):
+                try:
+                    decoded = json.loads(value)
+                except (ValueError, RecursionError):
+                    return "str"
+                return {"encoded_json": shape(decoded, depth + 1)}
+            return "str"
+        return "null" if value is None else type(value).__name__
+
+    return shape(response, 0)
+
+
 class ByAlarmError(Exception):
     """Errore restituito dal gateway (codice IPErrorType)."""
 
     def __init__(self, code: int, function: str):
+        self.response_shape: dict | None = None
         self.code = code
         self.function = function
         friendly = ERROR_MESSAGES.get(code, "")
@@ -290,6 +339,7 @@ class ByAlarmClient:
         self.probe_targets: dict[int, list[str]] = {}
         self.probe_fallback = False
         self.extended_error: int | None = None
+        self.last_arm_rejection: dict | None = None
         self.probe_acks = 0
 
         self._reader_task: Optional[asyncio.Task] = None
@@ -434,7 +484,10 @@ class ByAlarmClient:
         if resp.get("error", 0) != 0:
             if type(resp["error"]) is not int:
                 raise ByAlarmConnectionError("Unexpected gateway error format")
-            raise ByAlarmError(resp["error"], function)
+            error = ByAlarmError(resp["error"], function)
+            if function == "doaction":
+                error.response_shape = _rejection_shape(resp)
+            raise error
         return resp
 
     async def _reader_loop(self):
@@ -867,4 +920,14 @@ class ByAlarmClient:
         """By-alarm Plus: inserisce ("Tot", "ParA".."ParD") o disinserisce ("Dis") un'area."""
         value = json.dumps({"mode": mode, "special": special, "forced": False, "inhibitZones": False},
                            separators=(",", ":"))
-        await self._do_area_action(area_idsf, SAIG2_INSERT_COMMAND, value)
+        try:
+            await self._do_area_action(area_idsf, SAIG2_INSERT_COMMAND, value)
+        except ByAlarmError as err:
+            if mode != "Dis" and err.function == "doaction":
+                self.last_arm_rejection = {
+                    "utc": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
+                    "session": self.ws_sessions,
+                    "error_code": err.code,
+                    "response_shape": err.response_shape,
+                }
+            raise

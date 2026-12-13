@@ -42,6 +42,51 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(data[:2], bytes([0x80 | opcode, 0x80 | len(payload)]))
         self.assertEqual(bytes(b ^ data[2 + i % 4] for i, b in enumerate(data[6:])), payload)
 
+    async def insert_reply(self, mode, code, **fields):
+        self.client.ensure_connected = AsyncMock()
+        self.client._sai_accesscode = Mock(return_value="private-code")
+        task = asyncio.create_task(self.client.async_insert_saig2(987654, mode))
+        await asyncio.sleep(0)
+        msgid = next(iter(self.client._pending))
+        self.client._pending[msgid].set_result({"error": code, "function": "doaction", **fields})
+        try:
+            await task
+        finally:
+            self.client._pending.pop(msgid, None)
+
+    async def test_arm_rejection_redacts_nested_values(self):
+        with self.assertRaises(api.ByAlarmError) as caught:
+            await self.insert_reply("ParA", 23, token="private-token", result=[{
+                "idsf": 987654, "private-key": "private-value", "value": json.dumps({
+                    "openZones": [987654, 987655], "message": "private-zone"
+                })
+            }])
+        self.assertEqual(caught.exception.code, 23)
+        diag = self.observer.report()["last_arm_rejection"]
+        self.assertEqual(diag["error_code"], 23)
+        item = diag["response_shape"]["result"]["sample_types"][0]
+        self.assertEqual(item["value"]["encoded_json"]["openzones"]["count"], 2)
+        self.assertNotIn("private", json.dumps(diag))
+        self.assertNotIn("98765", json.dumps(diag))
+
+    async def test_last_rejection_survives_success_and_disarm(self):
+        self.assertIsNone(self.observer.report()["last_arm_rejection"])
+        with self.assertRaises(api.ByAlarmError):
+            await self.insert_reply("Tot", 23)
+        diag = self.observer.report()["last_arm_rejection"]
+        self.assertEqual(diag["response_shape"], {})
+        await self.insert_reply("Tot", 0)
+        with self.assertRaises(api.ByAlarmError):
+            await self.insert_reply("Dis", 2)
+        self.assertEqual(self.observer.report()["last_arm_rejection"], diag)
+
+    def test_rejection_shape_bounded(self):
+        shape = api._rejection_shape({"args": [1] * 1000, "details": "[" * 2000,
+                                      "result": [[[[[[["private"]]]]]]]})
+        self.assertEqual(len(shape["args"]["sample_types"]), 3)
+        self.assertIn("truncated", json.dumps(shape))
+        self.assertNotIn("private", json.dumps(shape))
+
     async def test_fragmented_utf8_with_interleaved_ping_and_pong(self):
         future = self.pending()
         await self.receive(
