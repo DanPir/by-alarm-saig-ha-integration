@@ -74,6 +74,7 @@ class ByAlarmCoordinator(DataUpdateCoordinator[SystemStatus]):
         if not changes:
             counts["ignored"] += 1
             return
+        self.ws_observer.validated_fields.update(name for _, name in changes)
         if self._capture is not None:
             if self._capture_session != client.ws_sessions:
                 self._capture.clear()
@@ -108,8 +109,12 @@ class ByAlarmCoordinator(DataUpdateCoordinator[SystemStatus]):
             status = await self.client.async_get_status()
             if (self._capture and self.client.connected and self.client.probe_status == "accepted"
                     and self._capture_session == self.client.ws_sessions):
-                self.ws_observer.live_counts["snapshot_merges"] += 1
-                return merge_changes(status, self._capture)
+                # Registration may have fallen back while the reader buffered events.
+                accepted = {key: value for key, value in self._capture.items()
+                            if key[1] in self.client.probe_targets.get(key[0], ())}
+                if accepted:
+                    self.ws_observer.live_counts["snapshot_merges"] += 1
+                    return merge_changes(status, accepted)
             return status
         finally:
             self._capture = None

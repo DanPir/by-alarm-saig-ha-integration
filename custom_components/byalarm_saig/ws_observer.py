@@ -58,6 +58,7 @@ class WebSocketObserver:
         self.recent: deque[dict] = deque(maxlen=50)
         self.snapshots: deque[str] = deque(maxlen=10)
         self.live_enabled = False
+        self.validated_fields: Counter[str] = Counter()
         self.live_counts: Counter[str] = Counter()
         self.changes: Counter[str] = Counter()
 
@@ -108,9 +109,15 @@ class WebSocketObserver:
             "connected": self.client.connected,
             "sessions": self.client.ws_sessions,
             "matched_responses": self.client.matched_responses,
-            "live_push": {"enabled": self.live_enabled, **self.live_counts},
+            "live_push": {
+                "enabled": self.live_enabled,
+                "validated_fields": dict(self.validated_fields),
+                **self.live_counts,
+            },
             "push_probe": {
                 "scope": self.client.probe_scope,
+                "fallback_to_basic": self.client.probe_fallback,
+                "extended_error_code": self.client.extended_error,
                 "registration": self.client.probe_status,
                 "session": self.client.probe_session,
                 "current_session": self.client.connected and self.client.probe_session == self.client.ws_sessions,

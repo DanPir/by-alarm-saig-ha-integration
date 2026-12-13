@@ -153,6 +153,7 @@ class SystemStatus:
     zones: list = field(default_factory=list)
     saig2: bool = False  # By-alarm Plus: i campi generali qui sopra non esistono, vedi anomalies/devices
     anomalies: dict = field(default_factory=dict)  # SFE_State_* di SS_SaiPlant_ControlUnitAnomalies -> valore
+    anomalies_idsf: int | None = None
     devices: list = field(default_factory=list)
     lines: list = field(default_factory=list)  # linee di attivazione (By-alarm Plus)
 
@@ -198,9 +199,27 @@ def _make_ssl_context() -> ssl.SSLContext:
 
 
 MAX_WS_MESSAGE_BYTES = 16 * 1024 * 1024
-PROBE_FIELDS = {
+BASE_PROBE_FIELDS = {
     "SS_Area_Saig2": ("SFE_State_Insert", "SFE_State_AreaStatus", "SFE_State_ExitTimeBuzzer"),
     "SS_Zone": ("SFE_State_Opened",),
+}
+
+
+ZONE_FLAGS = {
+    "SFE_State_Opened": "opened", "SFE_State_Tamper": "tamper",
+    "SFE_State_Mask": "mask", "SFE_State_Excluded": "excluded", "SFE_State_Timed": "timed",
+}
+ANOMALY_FIELDS = tuple("SFE_State_" + name for name in (
+    "DeviceTamper", "ControlUnitNoLink", "MainsACAbsent", "LowBattery",
+    "BatteryDisconnected", "BatteryShortCircuit", "BatteryInefficiency",
+    "PSTNNoLine", "GSMNoLine", "GSMJamming", "SomeDeviceBatteryLow",
+))
+PROBE_FIELDS = {
+    "SS_Area_Saig2": (*BASE_PROBE_FIELDS["SS_Area_Saig2"], "SFE_State_ZoneAlarm"),
+    "SS_Zone": (*ZONE_FLAGS, "SFE_State_AlarmInfo"),
+    "SS_SaiPlant_ControlUnitAnomalies": ANOMALY_FIELDS,
+    "SS_SaiPlant_Keyboard": ("SFE_State_DeviceTamper",),
+    "SS_SaiPlant_Expansion": ("SFE_State_DeviceTamper",),
 }
 
 
@@ -269,6 +288,8 @@ class ByAlarmClient:
         self.probe_session: int | None = None
         self.probe_error: int | None = None
         self.probe_targets: dict[int, list[str]] = {}
+        self.probe_fallback = False
+        self.extended_error: int | None = None
         self.probe_acks = 0
 
         self._reader_task: Optional[asyncio.Task] = None
@@ -546,6 +567,8 @@ class ByAlarmClient:
         if self.probe_scope != "off":
             self.probe_status = "waiting"
             self.probe_session = None
+            self.probe_fallback = False
+            self.extended_error = None
             self.probe_targets.clear()
             self.probe_error = None
         self._timed_out.clear()
@@ -634,22 +657,35 @@ class ByAlarmClient:
         return status
 
     async def _probe_registration(self, blocks: list) -> None:
-        """One registration attempt per session. Never use wildcard subscriptions."""
+        """Retry the proven subset only after an explicit extended registration rejection."""
+        baseline: dict[int, list[str]] = {}
         self.probe_session = self.ws_sessions
         for block in blocks:
             kind, key = block.get("sstype"), block.get("idsf")
             if type(key) is not int or kind not in PROBE_FIELDS:
                 continue
-            scope = "areas" if kind == "SS_Area_Saig2" else "zones"
+            scope = {"SS_Area_Saig2": "areas", "SS_Zone": "zones"}.get(kind, "both")
             if self.probe_scope not in (scope, "both"):
                 continue
             fields = [name for name in PROBE_FIELDS[kind]
                       if any(e.get("sfetype") == name for e in block.get("elements", []))]
             if fields:
                 self.probe_targets[key] = fields
+                basic = [name for name in fields if name in BASE_PROBE_FIELDS.get(kind, ())]
+                if basic:
+                    baseline[key] = basic
         if not self.probe_targets:
             self.probe_status = "no_targets"
             return
+        await self._register_targets()
+        if self.probe_status == "rejected" and self.connected and baseline and baseline != self.probe_targets:
+            self.probe_fallback = True
+            self.extended_error = self.probe_error
+            self.probe_error = None
+            self.probe_targets = baseline
+            await self._register_targets()
+
+    async def _register_targets(self) -> None:
         self.probe_status = "pending"
         args = [{"idsf": key, "sfetype": fields} for key, fields in self.probe_targets.items()]
         try:
@@ -722,6 +758,7 @@ class ByAlarmClient:
 
             elif sstype == "SS_SaiPlant_ControlUnitAnomalies":
                 status.saig2 = True
+                status.anomalies_idsf = block.get('idsf')
                 status.anomalies = {e.get("sfetype"): e.get("value") for e in elements
                                     if str(e.get("sfetype", "")).startswith("SFE_State_")}
 

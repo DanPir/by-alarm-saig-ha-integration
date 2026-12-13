@@ -1,17 +1,20 @@
 """Validate SAIG2 deltas and apply them to immutable copies of the latest snapshot."""
 from __future__ import annotations
 
+import json
 from dataclasses import replace
 
 from .api import (
+    ANOMALY_FIELDS,
     AREA_STATE_MEMORY,
+    ZONE_FLAGS,
     ZONE_ALARM_MEMORY,
     SystemStatus,
     _parse_area_states,
     _saig2_area_alarm,
 )
 
-Changes = dict[tuple[int, str], str | bool]
+Changes = dict[tuple[int, str], str | bool | list[int]]
 
 
 def parse_changes(message: dict, targets: dict[int, list[str]]) -> Changes:
@@ -33,11 +36,24 @@ def parse_changes(message: dict, targets: dict[int, list[str]]) -> Changes:
             name, value = element.get("sfetype"), element.get("value")
             if name not in targets[key]:
                 continue
-            if name in ("SFE_State_Opened", "SFE_State_ExitTimeBuzzer"):
+            if name in ZONE_FLAGS or name == "SFE_State_ExitTimeBuzzer":
                 if type(value) is bool:
                     changes[key, name] = value
                 elif value in ("True", "False"):
                     changes[key, name] = value == "True"
+            elif name == "SFE_State_AlarmInfo" or name in ANOMALY_FIELDS:
+                if isinstance(value, str) and value in ("Idle", "Alarm", "Memory"):
+                    changes[key, name] = value
+            elif name == "SFE_State_ZoneAlarm":
+                if isinstance(value, str) and len(value) <= 4096:
+                    try:
+                        value = json.loads(value)
+                    except (ValueError, RecursionError):
+                        continue
+                if isinstance(value, list) and len(value) <= 512 and all(
+                    type(number) is int and number > 0 for number in value
+                ):
+                    changes[key, name] = list(value)
             elif name == "SFE_State_Insert":
                 if isinstance(value, str) and value in ("Tot", "Dis", "ParA", "ParB", "ParC", "ParD"):
                     changes[key, name] = value
@@ -58,14 +74,29 @@ def merge_changes(status: SystemStatus, changes: Changes) -> SystemStatus:
     zones = list(status.zones)
     areas = list(status.areas)
     for index, zone in enumerate(zones):
-        opened = changes.get((zone.idsf, "SFE_State_Opened"))
-        if isinstance(opened, bool) and opened != zone.opened:
-            zones[index] = replace(zone, opened=opened)
+        fields = {attr: changes[zone.idsf, name] for name, attr in ZONE_FLAGS.items()
+                  if (zone.idsf, name) in changes}
+        info = changes.get((zone.idsf, "SFE_State_AlarmInfo"))
+        if isinstance(info, str):
+            fields["alarm_info"] = info
+        if fields:
+            zones[index] = replace(zone, **fields)
+    devices = list(status.devices)
+    for index, device in enumerate(devices):
+        tamper = changes.get((device.idsf, "SFE_State_DeviceTamper"))
+        if isinstance(tamper, str):
+            devices[index] = replace(device, tamper=tamper)
+    anomalies = dict(status.anomalies)
+    for name in anomalies:
+        value = changes.get((status.anomalies_idsf, name))
+        if isinstance(value, str):
+            anomalies[name] = value
     for index, area in enumerate(areas):
         insert = changes.get((area.idsf, "SFE_State_Insert"))
         exit_time = changes.get((area.idsf, "SFE_State_ExitTimeBuzzer"))
         raw = changes.get((area.idsf, "SFE_State_AreaStatus"))
-        updated = area
+        alarms = changes.get((area.idsf, "SFE_State_ZoneAlarm"))
+        updated = replace(area, zone_alarms=alarms) if isinstance(alarms, list) else area
         if isinstance(insert, str):
             updated = replace(updated, insert=insert, raw_insert_state=insert, armed=insert != "Dis")
         if isinstance(exit_time, bool):
@@ -74,15 +105,17 @@ def merge_changes(status: SystemStatus, changes: Changes) -> SystemStatus:
             updated = replace(updated, raw_area_status=raw, area_states=_parse_area_states(raw),
                               status=raw if area.status == area.raw_area_status else area.status)
         if updated != area:
-            # A partial event carries no fresh zone alarm history. Do not infer a
-            # new intrusion from an old zone list when the insertion mode changes.
-            if updated.area_states != area.area_states or insert == "Dis":
+            # Never reuse stale zone history on an insertion-only event.
+            if isinstance(alarms, list):
+                updated = replace(updated, alarm=_saig2_area_alarm(updated.area_states, alarms, updated.insert))
+            elif updated.area_states != area.area_states or insert == "Dis":
                 updated = replace(updated, alarm=_saig2_area_alarm(updated.area_states, [], updated.insert))
             areas[index] = updated
-    if areas == status.areas and zones == status.zones:
+    if (areas == status.areas and zones == status.zones
+            and devices == status.devices and anomalies == status.anomalies):
         return status
     return replace(
-        status, areas=areas, zones=zones,
+        status, areas=areas, zones=zones, devices=devices, anomalies=anomalies,
         area_alarm=any(area.alarm for area in areas),
         area_alarm_memory=any(AREA_STATE_MEMORY in area.area_states for area in areas)
         or any(zone.alarm_info == ZONE_ALARM_MEMORY for zone in zones),

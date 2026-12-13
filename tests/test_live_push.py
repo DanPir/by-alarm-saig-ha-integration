@@ -39,6 +39,101 @@ class LiveTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.setup_live()
 
+    def extended_blocks(self):
+        def block(kind, key, **values):
+            return {"sstype": kind, **event(key, **values)["args"][0]}
+        return [
+            area(10, "House", "Tot", "[1]"),
+            block("SS_Zone", 20, Opened="False", Mask="False", Tamper="False", Timed="False",
+                  Excluded="False", AlarmInfo="Idle", ZoneId="1"),
+            block("SS_SaiPlant_ControlUnitAnomalies", 30, DeviceTamper="Idle",
+                  MainsACAbsent="Idle", LowBattery="Idle", Unknown="Idle"),
+            block("SS_SaiPlant_Keyboard", 40, DeviceTamper="Idle"),
+            block("SS_SaiPlant_Expansion", 50, DeviceTamper="Idle"),
+        ]
+
+    async def register_extended(self, *replies):
+        blocks = self.extended_blocks()
+        self.client.probe_targets.clear()
+        self.client._send_and_wait = AsyncMock(side_effect=replies or [OK])
+        await self.client._probe_registration(blocks)
+        self.co.data = status(blocks)
+
+    async def test_extended_device_isolation(self):
+        await self.register_extended()
+        old = self.co.data
+        self.assertNotIn("SFE_State_Unknown", self.client.probe_targets[30])
+        self.client.on_event(event(30, MainsACAbsent="Alarm", LowBattery="Alarm"))
+        self.client.on_event(event(40, DeviceTamper="Alarm"))
+        self.assertEqual(self.co.data.devices[0].tamper, "Alarm")
+        self.assertEqual(self.co.data.devices[1].tamper, "Idle")
+        self.assertEqual(self.co.data.anomalies["SFE_State_DeviceTamper"], "Idle")
+        self.assertEqual(self.co.data.anomalies["SFE_State_LowBattery"], "Alarm")
+        self.assertEqual(old.anomalies["SFE_State_LowBattery"], "Idle")
+        self.assertEqual(old.devices[0].tamper, "Idle")
+        self.client.on_event(event(30, MainsACAbsent="Idle"))
+        self.assertEqual(self.co.data.anomalies["SFE_State_MainsACAbsent"], "Idle")
+
+    async def test_extended_zone_and_history(self):
+        await self.register_extended()
+        self.client.on_event(event(20, Mask=True, Tamper="True", Timed=True, Excluded=True, AlarmInfo="Memory"))
+        z = self.co.data.zones[0]
+        self.assertTrue(z.mask and z.tamper and z.timed and z.excluded)
+        self.assertTrue(self.co.data.area_alarm_memory)
+        self.client.on_event(event(10, ZoneAlarm="[1]"))
+        self.assertTrue(self.co.data.area_alarm)
+        self.client.on_event(event(10, ZoneAlarm=[]))
+        self.client.on_event(event(20, AlarmInfo="Idle"))
+        self.assertFalse(self.co.data.area_alarm or self.co.data.area_alarm_memory)
+
+    async def test_bad_values_do_not_clear_state(self):
+        await self.register_extended()
+        self.client.on_event(event(10, ZoneAlarm=[1]))
+        old = self.co.data
+        for bad in ("not-json", [True], [-1], ["1"], None):
+            self.client.on_event(event(10, ZoneAlarm=bad))
+        self.client.on_event(event(30, LowBattery="unexpected"))
+        self.client.on_event(event(20, Mask=1, AlarmInfo=False))
+        self.assertIs(self.co.data, old)
+        report = self.co.ws_observer.report()
+        self.assertEqual(report["live_push"]["validated_fields"], {"SFE_State_ZoneAlarm": 1})
+        self.assertEqual(report["push_probe"]["values_received"]["SFE_State_LowBattery"], 1)
+
+    async def test_extended_scope(self):
+        for scope, keys in (("areas", {10}), ("zones", {20}), ("both", {10, 20, 30, 40, 50})):
+            self.client.probe_scope = scope
+            await self.register_extended()
+            self.assertEqual(set(self.client.probe_targets), keys)
+
+    async def test_fallback_once(self):
+        for reply, expected in ((OK, "accepted"), (api.ByAlarmError(3, "register"), "rejected")):
+            await self.register_extended(api.ByAlarmError(2, "register"), reply)
+            self.assertEqual(self.client._send_and_wait.await_count, 2)
+            self.assertEqual(self.client.probe_status, expected)
+            self.assertEqual(self.client.probe_targets[20], ["SFE_State_Opened"])
+            self.assertEqual(set(self.client.probe_targets), {10, 20})
+            report = self.co.ws_observer.report()["push_probe"]
+            self.assertTrue(report["fallback_to_basic"])
+            self.assertEqual(report["extended_error_code"], 2)
+
+    async def test_fallback_filters_buffered_fields(self):
+        async def register(*args, **kwargs):
+            if not self.client.probe_fallback:
+                self.client.on_event(event(20, Tamper=True, Opened=True))
+                raise api.ByAlarmError(2, "register")
+            return OK
+
+        async def read():
+            self.client.probe_targets.clear()
+            await self.client._probe_registration(self.extended_blocks())
+            return status(self.extended_blocks())
+
+        self.client._send_and_wait = register
+        self.client.async_get_status = read
+        result = await self.co._async_update_data()
+        self.assertTrue(result.zones[0].opened)
+        self.assertFalse(result.zones[0].tamper)
+
     async def test_batch_and_duplicates(self):
         old = self.co.data
         msg = event(10, Insert="ParA", ExitTimeBuzzer="True", AreaStatus="[Burglar,Memory]")

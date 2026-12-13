@@ -208,7 +208,7 @@ class PartialOptionsFlow(config_entries.OptionsFlowWithReload):
         probe = (user_input or entry.options).get(CONF_PUSH_PROBE, "off")
         fields = {vol.Required(key, default=values[key]): vol.In(choices) for key in partials}
         fields[vol.Required(CONF_PUSH_PROBE, default=probe)] = vol.In({
-            "off": "Off", "areas": "Areas", "zones": "Zones", "both": "Areas + zones",
+            "off": "Off", "areas": "Areas", "zones": "Zones", "both": "Areas + zones + control unit + devices",
         })
         fields[vol.Required(CONF_LIVE_PUSH, default=(user_input or entry.options).get(CONF_LIVE_PUSH, False))] = bool
         return self.async_show_form(
