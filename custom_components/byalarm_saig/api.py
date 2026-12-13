@@ -318,6 +318,12 @@ class ByAlarmClient:
         self.source_uid = source_uid
         self.pin = pin
         self.on_event = on_event
+        self.on_disconnect: Callable[[], None] | None = None
+        self._connect_lock = asyncio.Lock()
+        self._stopped = False
+        self.last_disconnect: dict | None = None
+        self.last_connected_utc: str | None = None
+        self.last_keepalive_utc: str | None = None
 
         self._reader: Optional[asyncio.StreamReader] = None
         self._writer: Optional[asyncio.StreamWriter] = None
@@ -459,27 +465,38 @@ class ByAlarmClient:
         }
 
     async def _send_and_wait(self, function: str, args=None, params=None, timeout: float = REQUEST_TIMEOUT) -> dict:
-        if not self._writer:
+        if not self._writer or self._closing:
             raise ByAlarmConnectionError("non connesso")
         msg = self._base_msg(function, args, params)
         msgid = msg["msgid"]
         fut: asyncio.Future = asyncio.get_event_loop().create_future()
         self._pending[msgid] = fut
 
+        writer = self._writer
         try:
-            self._writer.write(_build_ws_frame(json.dumps(msg)))
-            await self._writer.drain()
-        except OSError as err:
-            self._pending.pop(msgid, None)
-            self.connected = False
-            raise ByAlarmConnectionError(f"invio di '{function}' fallito: {err!r}") from err
-
-        try:
-            resp = await asyncio.wait_for(fut, timeout=timeout)
-        except asyncio.TimeoutError as err:
-            self._pending.pop(msgid, None)
-            self._timed_out.append(msgid)
+            async with asyncio.timeout(timeout):
+                writer.write(_build_ws_frame(json.dumps(msg)))
+                await writer.drain()
+                resp = await fut
+        except TimeoutError as err:
+            self.ws_counts["request_timeouts"] += 1
+            if writer is self._writer:
+                self._timed_out.append(msgid)
+                if function == "sfdiscovery":
+                    self._drop_session("discovery_timeout")
             raise ByAlarmConnectionError(f"nessuna risposta a '{function}' entro {timeout}s") from err
+        except OSError as err:
+            if writer is self._writer:
+                self._drop_session("write_error")
+            raise ByAlarmConnectionError(f"invio di '{function}' fallito: {err!r}") from err
+        finally:
+            # IDs restart on attach. Never remove another session's future.
+            if self._pending.get(msgid) is fut:
+                del self._pending[msgid]
+            if not fut.done():
+                fut.cancel()
+            elif not fut.cancelled():
+                fut.exception()  # A disconnect can fail the future while drain is pending.
 
         if resp.get("error", 0) != 0:
             if type(resp["error"]) is not int:
@@ -534,13 +551,30 @@ class ByAlarmClient:
             if isinstance(err, _FrameError):
                 self.ws_counts["frame_errors"] += 1
             _LOGGER.debug("Connessione al gateway By-alarm interrotta: %s", err)
-            self.connected = False
-            if self._writer:
-                self._writer.close()
-            for fut in self._pending.values():
-                if not fut.done():
-                    fut.set_exception(ByAlarmConnectionError("connessione interrotta"))
-            self._pending.clear()
+            self._drop_session("frame_error" if isinstance(err, _FrameError) else "reader_closed")
+        except Exception:
+            _LOGGER.warning("Unexpected WebSocket reader failure")
+            self._drop_session("reader_error")
+
+    def _drop_session(self, reason: str | None = None) -> None:
+        """Invalidate the socket and wake all callers exactly once. Never replay actions."""
+        lost = self.connected and reason is not None
+        self.connected = False
+        self._closing = True
+        for task in (self._reader_task, self._keepalive_task):
+            if task and task is not asyncio.current_task() and not task.done():
+                task.cancel()
+        for future in self._pending.values():
+            if not future.done():
+                future.set_exception(ByAlarmConnectionError("connessione interrotta"))
+        self._pending.clear()
+        if self._writer:
+            self._writer.close()
+        if lost:
+            self.ws_counts["disconnects"] += 1
+            self.last_disconnect = {"reason": reason, "utc": datetime.now(timezone.utc).isoformat()}
+            if self.on_disconnect:
+                self.on_disconnect()
 
     def message_correlation(self, obj: dict) -> str:
         """Report recent ID matches without exporting identifiers."""
@@ -562,9 +596,12 @@ class ByAlarmClient:
                 if self._closing:
                     return
                 await self._send_and_wait("keepalive", timeout=10)
+                self.ws_counts["keepalives"] += 1
+                self.last_keepalive_utc = datetime.now(timezone.utc).isoformat()
         except Exception as err:  # noqa: BLE001 - qualunque errore chiude la sessione
             _LOGGER.debug("Keepalive fallito, connessione considerata interrotta: %s", err)
-            self.connected = False
+            self.ws_counts["keepalive_failures"] += 1
+            self._drop_session("keepalive_failed")
 
     # -- cifratura PIN SAI -----------------------------------------------------
 
@@ -578,6 +615,11 @@ class ByAlarmClient:
     # -- ciclo di vita -----------------------------------------------------------
 
     async def connect(self) -> None:
+        async with self._connect_lock:
+            self._stopped = False
+            await self._connect()
+
+    async def _connect(self) -> None:
         """Apre la connessione: session (temporanea) -> attach (definitiva).
 
         Errori di rete -> ByAlarmConnectionError, credenziali rifiutate ->
@@ -585,7 +627,7 @@ class ByAlarmClient:
         finora vengono chiusi, cosi' un retry non lascia risorse appese.
         """
         # chiude eventuali resti di una sessione precedente caduta
-        await self.disconnect()
+        await self._cleanup()
 
         # passo 1: "session", su una connessione temporanea, come fa il client ufficiale
         reader1, writer1 = await self._open_ws()
@@ -602,7 +644,7 @@ class ByAlarmClient:
             }
             try:
                 writer1.write(_build_ws_frame(json.dumps(session_msg)))
-                await writer1.drain()
+                await asyncio.wait_for(writer1.drain(), timeout=CONNECT_TIMEOUT)
             except OSError as err:
                 raise ByAlarmConnectionError(f"invio di 'session' fallito: {err!r}") from err
             try:
@@ -649,34 +691,45 @@ class ByAlarmClient:
             except ByAlarmError as err:
                 raise ByAlarmAuthError(f"Attach rifiutato dal gateway (errore {err.code})") from err
 
-            result = resp["result"][0]
-            self._session_token = result["token"]
-            self._public_key_pem = result["secureinfo"]["publickey"]
+            if self._closing:
+                raise ByAlarmConnectionError("Connection closed during attach")
+            try:
+                result = resp["result"][0]
+                self._session_token = result["token"]
+                self._public_key_pem = result["secureinfo"]["publickey"]
+            except (KeyError, IndexError, TypeError) as err:
+                raise ByAlarmConnectionError("Malformed attach response") from err
             self._sai_counter = 0
             self.connected = True
+            self.ws_counts["attachments"] += 1
+            self.last_connected_utc = datetime.now(timezone.utc).isoformat()
 
             self._keepalive_task = asyncio.create_task(self._keepalive_loop())
         except BaseException:
-            await self.disconnect()
+            await self._cleanup()
             raise
 
+    async def _cleanup(self) -> None:
+        self._drop_session()
+        tasks = [task for task in (self._reader_task, self._keepalive_task) if task]
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        self._reader_task = self._keepalive_task = None
+        self._writer = self._reader = None
+
     async def disconnect(self) -> None:
-        self._closing = True
-        self.connected = False
-        for task in (self._reader_task, self._keepalive_task):
-            if task and not task.done():
-                task.cancel()
-        if self._writer:
-            try:
-                self._writer.close()
-            except Exception:  # noqa: BLE001
-                pass
-        self._writer = None
-        self._reader = None
+        self._stopped = True
+        async with self._connect_lock:
+            await self._cleanup()
 
     async def ensure_connected(self) -> None:
-        if not self.connected:
-            await self.connect()
+        async with self._connect_lock:
+            if self._stopped:
+                raise ByAlarmConnectionError("Client stopped")
+            if not self.connected:
+                self.ws_counts["reconnect_attempts"] += 1
+                await self._connect()
+                self.ws_counts["reconnections"] += 1
 
     @staticmethod
     def _local_ip() -> str:
@@ -693,10 +746,18 @@ class ByAlarmClient:
 
     async def async_get_status(self) -> SystemStatus:
         await self.ensure_connected()
+        session = self.ws_sessions
+
+        def check_session():
+            if not self.connected or self.ws_sessions != session:
+                raise ByAlarmConnectionError("Session changed during discovery")
+
         await self._send_and_wait("sfdiscovery", args=[{"sfcategory": "ConfGateway"}])
         await asyncio.sleep(0.3)
+        check_session()
         await self._send_and_wait("sfdiscovery", args=[{"sfcategory": "InfoGateway"}])
         await asyncio.sleep(0.3)
+        check_session()
 
         code = self._sai_accesscode()
         resp = await self._send_and_wait(
@@ -704,9 +765,11 @@ class ByAlarmClient:
             args=[{"sfcategory": "Sai"}],
             params=[{"accesscode": code, "idambient": [], "withvalues": True}],
         )
+        check_session()
         status = self._parse_sai_discovery(resp["result"])
         if status.saig2 and self.probe_status == "waiting":
             await self._probe_registration(resp["result"])
+            check_session()
         return status
 
     async def _probe_registration(self, blocks: list) -> None:
@@ -739,23 +802,33 @@ class ByAlarmClient:
             await self._register_targets()
 
     async def _register_targets(self) -> None:
+        session = self.ws_sessions
+        self.ws_counts["registration_attempts"] += 1
         self.probe_status = "pending"
         args = [{"idsf": key, "sfetype": fields} for key, fields in self.probe_targets.items()]
         try:
             reply = await self._send_and_wait("register", args=args, timeout=5)
         except ByAlarmError as err:
+            if session != self.ws_sessions:
+                raise ByAlarmConnectionError("Session changed during registration") from err
             self.probe_status = "rejected"
             self.probe_error = err.code if type(err.code) is int else None
         except ByAlarmConnectionError:
+            if session != self.ws_sessions:
+                raise
             self.probe_status = "no_reply"
             if not self.connected:
                 raise
         else:
+            if session != self.ws_sessions:
+                raise ByAlarmConnectionError("Session changed during registration")
             accepted = (
                 reply.get("type") == "response" and reply.get("function") == "register"
                 and type(reply.get("error")) is int and reply["error"] == 0
             )
             self.probe_status = "accepted" if accepted else "unexpected_reply"
+            if accepted:
+                self.ws_counts["registrations"] += 1
 
     def is_probe_change(self, message: dict) -> bool:
         """Check session and direction before processing a notification."""

@@ -56,6 +56,7 @@ class WebSocketObserver:
         self.started = _now()
         self.counts: Counter[str] = Counter()
         self.recent: deque[dict] = deque(maxlen=50)
+        self.snapshot_count = 0
         self.snapshots: deque[str] = deque(maxlen=10)
         self.live_enabled = False
         self.validated_fields: Counter[str] = Counter()
@@ -100,6 +101,7 @@ class WebSocketObserver:
         })
 
     def snapshot_received(self) -> None:
+        self.snapshot_count += 1
         self.snapshots.append(_now())
 
     def report(self) -> dict:
@@ -127,6 +129,17 @@ class WebSocketObserver:
                 "requested_fields": sorted({name for names in self.client.probe_targets.values() for name in names}),
                 "values_received": dict(self.changes),
                 "acknowledgements": self.client.probe_acks,
+            },
+            "stability": {
+                "last_connected_utc": self.client.last_connected_utc,
+                "last_disconnect": self.client.last_disconnect,
+                "last_keepalive_utc": self.client.last_keepalive_utc,
+                "snapshots": self.snapshot_count,
+                **{key: self.client.ws_counts[key] for key in (
+                    "attachments", "disconnects", "reconnect_attempts", "reconnections",
+                    "keepalives", "keepalive_failures", "request_timeouts",
+                    "registration_attempts", "registrations", "recovery_refreshes", "recovered_snapshots",
+                )},
             },
             "transport": {
                 key: self.client.ws_counts[key]

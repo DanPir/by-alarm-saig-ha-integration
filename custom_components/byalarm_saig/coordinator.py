@@ -56,12 +56,38 @@ class ByAlarmCoordinator(DataUpdateCoordinator[SystemStatus]):
         self._confirm_task: asyncio.Task | None = None
         self._zone_waiters: dict[asyncio.Future, tuple[int, set[int]]] = {}
         self._insert_versions: dict[int, int] = {}
+        self._recovery_task: asyncio.Task | None = None
         self._published_session: int | None = None
         self._capture: Changes | None = None
         self._capture_session: int | None = None
         observer.live_enabled = entry.options.get(CONF_LIVE_PUSH) is True and client.probe_scope != "off"
         if observer.live_enabled:
             client.on_event = self._handle_event
+
+    def schedule_recovery(self) -> None:
+        """Coalesce socket failures. Normal polling handles further failures."""
+        if self._recovery_task and not self._recovery_task.done():
+            return
+        self._recovery_task = self.config_entry.async_create_background_task(
+            self.hass, self._recover(), name="byalarm_recover"
+        )
+
+    async def _recover(self) -> None:
+        await asyncio.sleep(2)
+        if self.client.connected and self._published_session == self.client.ws_sessions:
+            return
+        self.client.ws_counts["recovery_refreshes"] += 1
+        await self.async_request_refresh()
+
+    async def async_stop_gateway(self) -> None:
+        self.client.on_disconnect = None
+        if self._recovery_task and not self._recovery_task.done():
+            self._recovery_task.cancel()
+            await asyncio.gather(self._recovery_task, return_exceptions=True)
+        for future in self._zone_waiters:
+            if not future.done():
+                future.set_result(set())
+        await self.client.disconnect()
 
     async def async_wait_for_zone_open(self, zone_ids: set[int]) -> set[int]:
         """Wait only for a relevant opening on the current live subscription."""
@@ -148,10 +174,15 @@ class ByAlarmCoordinator(DataUpdateCoordinator[SystemStatus]):
     async def _async_update_data(self) -> SystemStatus:
         try:
             status = await self._read_snapshot()
-            if not self.last_update_success and self.data is not None:
+            session = getattr(self.client, "ws_sessions", None)
+            changed = session is not None and self._published_session not in (None, session)
+            if self.data is not None and (changed or not self.last_update_success):
                 status = await self._async_confirm_after_reconnect(status)
-            if self.ws_observer.live_enabled:
-                self._published_session = self.client.ws_sessions
+                if session is not None:
+                    if not self.client.connected or session != self.client.ws_sessions:
+                        raise ByAlarmConnectionError("Session changed during recovery")
+                    self.client.ws_counts["recovered_snapshots"] += 1
+            self._published_session = session
             self.ws_observer.snapshot_received()
             return status
         except ByAlarmAuthError as err:

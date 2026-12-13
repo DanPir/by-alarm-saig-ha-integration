@@ -315,6 +315,25 @@ For **original SAIG** gateways, the mapping remains fixed:
 | Interno | Armed Home |
 | Parziale | Armed Night |
 
+## Connection recovery
+
+The full status poll stays at 30 seconds with or without push. The existing
+keepalive waits 25 seconds between checks and allows 10 seconds for a reply.
+A quiet sensor is not evidence that the connection has failed.
+
+After a socket failure, the integration schedules one refresh after two
+seconds unless another refresh has already restored the session. Normal
+polling continues if recovery fails. The next complete discovery on a new
+session rebuilds the configured subscriptions. A changed arming state is
+checked again before publication. Interrupted commands are never replayed.
+
+In downloaded diagnostics, `data.websocket.stability` counts successful
+attachments, reconnections, registration attempts and acceptances, keepalives,
+timeouts and recovered snapshots since setup. A recovered snapshot means
+state was read again after a failure or session change. Check
+`push_probe.registration` and `push_probe.current_session` separately to
+verify push registration. Reloading the integration resets these counters.
+
 ## By-alarm Plus arming refused (error 23)
 
 For full and partial arming, Home Assistant can show a message such as
