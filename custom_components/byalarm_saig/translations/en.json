@@ -1,4 +1,12 @@
 {
+  "exceptions": {
+    "arm_rejected": {
+      "message": "The panel rejected arming (error 23)."
+    },
+    "arm_rejected_active_zones": {
+      "message": "The panel rejected arming (error 23). Zones active during the attempt: {zones}."
+    }
+  },
   "options": {
     "step": {
       "init": {

@@ -315,6 +315,27 @@ For **original SAIG** gateways, the mapping remains fixed:
 | Interno | Armed Home |
 | Parziale | Armed Night |
 
+## By-alarm Plus arming refused (error 23)
+
+For full and partial arming, Home Assistant can show a message such as
+"The panel rejected arming (error 23). Zones active during the attempt: Study PIR."
+
+In a SAIG2 test the gateway returned error 23 with an empty result list.
+The code indicates a system block and does not identify its cause. The
+message therefore describes **observed activity**, not confirmed blockers.
+A zone may be active even when the requested partial mode allows it.
+
+The integration checks the latest local state when sending the command and
+again when it is rejected. This includes a PIR that cleared before the reply
+or became active while the request was pending. Only named, non-excluded
+zones assigned to the requested area are shown, once per name. Without
+usable area membership or activity, the message stays generic. Polling alone
+can miss short events, as can activity entirely between the two observations.
+
+This adds no extra gateway requests, retries or changes to arming behavior.
+Zone names appear in the user-facing error and are not added to the
+`last_arm_rejection` diagnostic.
+
 ## Known limitations
 
 - On By-alarm Plus, arming and disarming from Home Assistant are

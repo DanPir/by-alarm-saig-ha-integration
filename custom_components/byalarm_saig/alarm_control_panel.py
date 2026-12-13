@@ -217,7 +217,38 @@ class ByAlarmPanel(CoordinatorEntity[ByAlarmCoordinator], AlarmControlPanelEntit
                 f"Mode '{mode}' is not available for this area with the configured user code"
             )
 
+    def _active_zone_ids(self) -> set[int]:
+        """Capture observed activity, never infer which zones blocked arming."""
+        status = self.coordinator.data
+        area = self._area()
+        if not (status and status.saig2 and area and isinstance(area.zone_ids, list)
+                and self.coordinator.last_update_success):
+            return set()
+        return {z.idsf for z in status.zones
+                if z.opened and not z.excluded and z.zone_id in area.zone_ids}
+
+    def _arm_rejection(self, before: set[int]) -> HomeAssistantError:
+        # A PIR may have returned to idle while waiting for the gateway.
+        active = before | self._active_zone_ids()
+        status = self.coordinator.data
+        area = self._area()
+        names = []
+        if (status and status.saig2 and area and isinstance(area.zone_ids, list)
+                and self.coordinator.last_update_success):
+            names = list(dict.fromkeys(
+                z.name.strip() for z in status.zones
+                if z.idsf in active and z.zone_id in area.zone_ids and not z.excluded
+                and isinstance(z.name, str) and z.name.strip()
+            ))
+        return HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="arm_rejected_active_zones" if names else "arm_rejected",
+            translation_placeholders={"zones": ", ".join(names)} if names else {},
+        )
+
     async def _run_command(self, target: str, coro) -> None:
+        arming_plus = target != "Dis" and self._saig2_modes() is not None
+        before = self._active_zone_ids() if arming_plus else set()
         # subito "in corso" sul pannello: la conferma della centrale arriva dopo qualche secondo
         self._pending = (target, time.monotonic() + CONFIRM_TIMEOUT)
         self.async_write_ha_state()
@@ -228,4 +259,6 @@ class ByAlarmPanel(CoordinatorEntity[ByAlarmCoordinator], AlarmControlPanelEntit
             self.async_write_ha_state()
             if isinstance(err, ByAlarmError):
                 _LOGGER.error("Comando rifiutato dal gateway By-alarm: %s", err)
+                if arming_plus and err.function == "doaction" and err.code == 23:
+                    raise self._arm_rejection(before) from err
             raise
