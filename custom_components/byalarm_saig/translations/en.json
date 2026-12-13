@@ -13,15 +13,14 @@
   "options": {
     "step": {
       "init": {
-        "title": "Partial arming modes",
-        "description": "Choose a different mode for each partial across all areas. Choosing a mode assigned to a hidden partial swaps their assignments. Check existing automations after changes.",
+        "title": "By-alarm Plus settings",
+        "description": "Full status is checked every 30 seconds. Choose a different mode for each partial across all areas. Choosing a mode assigned to a hidden partial swaps their assignments. Check existing automations after changes.",
         "data": {
           "ParA": "Partial A",
           "ParB": "Partial B",
           "ParC": "Partial C",
           "ParD": "Partial D",
-          "push_probe": "Push subscription (experimental)",
-          "live_push": "Update entities from push events (requires a subscription)"
+          "live_push": "Enable real-time updates"
         }
       }
     },
@@ -30,7 +29,7 @@
     },
     "abort": {
       "unavailable": "Gateway data unavailable.",
-      "no_partials": "No SAIG2 partials available for this user.",
+      "not_saig2": "These settings require a By-alarm Plus gateway.",
       "modes_changed": "Available modes changed. Reopen options."
     }
   },

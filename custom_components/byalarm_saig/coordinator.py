@@ -18,7 +18,6 @@ from .api import (
     SystemStatus,
 )
 from .const import (
-    CONF_LIVE_PUSH,
     CONFIRM_INTERVAL,
     CONFIRM_TIMEOUT,
     DEFAULT_SCAN_INTERVAL,
@@ -60,7 +59,7 @@ class ByAlarmCoordinator(DataUpdateCoordinator[SystemStatus]):
         self._published_session: int | None = None
         self._capture: Changes | None = None
         self._capture_session: int | None = None
-        observer.live_enabled = entry.options.get(CONF_LIVE_PUSH) is True and client.probe_scope != "off"
+        observer.live_enabled = client.push_enabled
         if observer.live_enabled:
             client.on_event = self._handle_event
 
@@ -182,6 +181,7 @@ class ByAlarmCoordinator(DataUpdateCoordinator[SystemStatus]):
                     if not self.client.connected or session != self.client.ws_sessions:
                         raise ByAlarmConnectionError("Session changed during recovery")
                     self.client.ws_counts["recovered_snapshots"] += 1
+            self.ws_observer.live_enabled = self.client.push_enabled and status.saig2
             self._published_session = session
             self.ws_observer.snapshot_received()
             return status

@@ -307,7 +307,7 @@ class ByAlarmClient:
         pin: str,
         port: int = 20615,
         on_event: Optional[Callable[[dict], None]] = None,
-        push_probe: str = "off",
+        push_enabled: bool = False,
     ) -> None:
         self.host = host
         self.port = port
@@ -338,8 +338,9 @@ class ByAlarmClient:
         self.ws_sessions = 0
         self.matched_responses = 0
         self.ws_counts: Counter[str] = Counter()
-        self.probe_scope = push_probe if push_probe in ("areas", "zones", "both") else "off"
-        self.probe_status = "disabled" if self.probe_scope == "off" else "waiting"
+        # Only runtime clients opt in. Validation and reauthentication never subscribe.
+        self.push_enabled = push_enabled
+        self.probe_status = "waiting" if push_enabled else "disabled"
         self.probe_session: int | None = None
         self.probe_error: int | None = None
         self.probe_targets: dict[int, list[str]] = {}
@@ -659,7 +660,7 @@ class ByAlarmClient:
         self._closing = False
         self._msgid_counter = 0
         self.ws_sessions += 1
-        if self.probe_scope != "off":
+        if self.push_enabled:
             self.probe_status = "waiting"
             self.probe_session = None
             self.probe_fallback = False
@@ -767,6 +768,8 @@ class ByAlarmClient:
         )
         check_session()
         status = self._parse_sai_discovery(resp["result"])
+        if not status.saig2 and self.probe_status == "waiting":
+            self.probe_status = "unsupported"
         if status.saig2 and self.probe_status == "waiting":
             await self._probe_registration(resp["result"])
             check_session()
@@ -779,9 +782,6 @@ class ByAlarmClient:
         for block in blocks:
             kind, key = block.get("sstype"), block.get("idsf")
             if type(key) is not int or kind not in PROBE_FIELDS:
-                continue
-            scope = {"SS_Area_Saig2": "areas", "SS_Zone": "zones"}.get(kind, "both")
-            if self.probe_scope not in (scope, "both"):
                 continue
             fields = [name for name in PROBE_FIELDS[kind]
                       if any(e.get("sfetype") == name for e in block.get("elements", []))]
@@ -808,6 +808,12 @@ class ByAlarmClient:
         args = [{"idsf": key, "sfetype": fields} for key, fields in self.probe_targets.items()]
         try:
             reply = await self._send_and_wait("register", args=args, timeout=5)
+        except asyncio.CancelledError:
+            if session == self.ws_sessions:
+                self.probe_status = "waiting"
+                self.probe_session = None
+                self.probe_targets.clear()
+            raise
         except ByAlarmError as err:
             if session != self.ws_sessions:
                 raise ByAlarmConnectionError("Session changed during registration") from err

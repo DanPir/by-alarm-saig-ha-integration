@@ -22,7 +22,7 @@ def event(key=20, **fields):
 
 class LiveTests(unittest.IsolatedAsyncioTestCase):
     def setup_live(self, enabled=True):
-        client = self.client = make_client("both")
+        client = self.client = make_client(enabled)
         client.probe_session = 1
         client.probe_status = "accepted"
         client.probe_targets = {10: list(api.PROBE_FIELDS["SS_Area_Saig2"]), 20: ["SFE_State_Opened"]}
@@ -99,11 +99,9 @@ class LiveTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(report["live_push"]["validated_fields"], {"SFE_State_ZoneAlarm": 1})
         self.assertEqual(report["push_probe"]["values_received"]["SFE_State_LowBattery"], 1)
 
-    async def test_extended_scope(self):
-        for scope, keys in (("areas", {10}), ("zones", {20}), ("both", {10, 20, 30, 40, 50})):
-            self.client.probe_scope = scope
-            await self.register_extended()
-            self.assertEqual(set(self.client.probe_targets), keys)
+    async def test_extended_subscription_includes_all_supported_blocks(self):
+        await self.register_extended()
+        self.assertEqual(set(self.client.probe_targets), {10, 20, 30, 40, 50})
 
     async def test_fallback_once(self):
         for reply, expected in ((OK, "accepted"), (api.ByAlarmError(3, "register"), "rejected")):
@@ -225,7 +223,7 @@ class LiveTests(unittest.IsolatedAsyncioTestCase):
         self.co.async_update_listeners.assert_not_called()
         self.assertFalse(self.co.data.zones[0].opened)
 
-    async def test_passive(self):
+    async def test_disabled(self):
         self.setup_live(False)
         self.client.on_event(event(Opened=True))
         self.co.async_update_listeners.assert_not_called()

@@ -1,4 +1,4 @@
-"""Offline tests for the opt-in, diagnostic-only subscription."""
+"""Offline tests for SAIG2 subscriptions and polling fallback."""
 import asyncio
 import json
 import unittest
@@ -28,9 +28,9 @@ def notification(required=False):
     }
 
 
-def make_client(scope="off"):
+def make_client(enabled=True):
     client = api.ByAlarmClient("mock", "user", "uid", "gateway", "dummy", "client", "dummy",
-                               push_probe=scope)
+                               push_enabled=enabled)
     client.connected = True
     client.ws_sessions = 1
     client._session_token = "private-canary"
@@ -46,9 +46,10 @@ class ProbeTests(unittest.IsolatedAsyncioTestCase):
             return await client.async_get_status()
 
     async def test_only_discovered_fields_and_no_command_or_wildcard(self):
-        for scope, ids in (("areas", [10]), ("zones", [20]), ("both", [10, 20])):
-            client = make_client(scope)
-            await self.poll(client)
+        plant = {"sstype": "SS_SaiPlant_All_Saig2", "elements": []}
+        for blocks, ids in (([AREA], [10]), ([plant, ZONE], [20]), ([AREA, ZONE], [10, 20])):
+            client = make_client()
+            await self.poll(client, blocks=blocks)
             call = client._send_and_wait.await_args
             self.assertEqual(call.args, ("register",))
             self.assertEqual(call.kwargs["args"], [
@@ -56,21 +57,36 @@ class ProbeTests(unittest.IsolatedAsyncioTestCase):
                 for i in ids
             ])
             self.assertEqual(client.probe_status, "accepted")
-            await self.poll(client)
+            await self.poll(client, blocks=blocks)
             self.assertEqual(client._send_and_wait.await_count, 3)
 
-    async def test_disabled_legacy_and_empty_scope(self):
-        for scope, blocks in (("off", [AREA, ZONE]), ("both", [ZONE]), ("zones", [AREA])):
-            client = make_client(scope)
+    async def test_disabled_legacy_and_no_targets(self):
+        for enabled, blocks, expected in (
+            (False, [AREA, ZONE], "disabled"),
+            (True, [ZONE], "unsupported"),
+            (True, [{"sstype": "SS_Area_Saig2", "idsf": 10, "elements": []}], "no_targets"),
+        ):
+            client = make_client(enabled)
             await self.poll(client, blocks=blocks)
             self.assertEqual(client._send_and_wait.await_count, 3)
             self.assertFalse(client.probe_targets)
+            self.assertEqual(client.probe_status, expected)
+
+    async def test_cancelled_registration_recovers_on_next_discovery(self):
+        client = make_client()
+        with self.assertRaises(asyncio.CancelledError):
+            await self.poll(client, asyncio.CancelledError())
+        self.assertEqual(client.probe_status, "waiting")
+        self.assertFalse(client.probe_targets)
+        await self.poll(client, blocks=[AREA])
+        self.assertEqual(client.probe_status, "accepted")
+        self.assertEqual(set(client.probe_targets), {10})
 
     async def test_failed_registration_preserves_polling_without_retry(self):
         for reply, state in ((api.ByAlarmError(2, "register"), "rejected"),
                              (api.ByAlarmConnectionError("timeout"), "no_reply"),
                              ({"type": "response", "error": 0}, "unexpected_reply")):
-            client = make_client("areas")
+            client = make_client()
             status = await self.poll(client, reply)
             self.assertEqual(status.areas[0].insert, "Dis")
             self.assertEqual(client.probe_status, state)
@@ -79,7 +95,7 @@ class ProbeTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(client._send_and_wait.await_count, 3)
 
     async def test_reader_handles_change_before_registration_reply_and_ack(self):
-        client = make_client("zones")
+        client = make_client()
         observer = coord_mod.WebSocketObserver(client)
         client.on_event = observer.observe
         client._reader = asyncio.StreamReader()
@@ -103,11 +119,11 @@ class ProbeTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.gather(reader, return_exceptions=True)
 
     async def test_wrong_direction_unrequested_fields_and_old_session(self):
-        client = make_client("zones")
+        client = make_client()
         await self.poll(client)
         observer = coord_mod.WebSocketObserver(client)
         observer.observe({**notification(), "target": "other"})
-        observer.observe({**notification(), "args": [AREA]})
+        observer.observe({**notification(), "args": [{**AREA, "idsf": 20}]})
         observer.observe({**notification(), "args": [{**ZONE, "idsf": 21}]})
         client.ws_sessions += 1
         observer.observe(notification())

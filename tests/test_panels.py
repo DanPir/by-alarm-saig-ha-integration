@@ -594,6 +594,8 @@ class TestRicollegamento(unittest.TestCase):
         fatte = []
 
         class Client:
+            push_enabled = False
+
             async def async_get_status(self):
                 fatte.append(1)
                 return status([area(21001, "Area A", letture[len(fatte) - 1], "[1]")])

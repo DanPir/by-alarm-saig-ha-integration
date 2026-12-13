@@ -10,7 +10,7 @@ from test_push_probe import AREA, ZONE, OK, make_client
 
 class RecoveryTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
-        client = self.client = make_client("both")
+        client = self.client = make_client()
         client._writer = self.writer = Mock(drain=AsyncMock())
         client.probe_status = "accepted"
         client.probe_session = 1

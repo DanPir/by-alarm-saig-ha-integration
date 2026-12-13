@@ -13,15 +13,14 @@
   "options": {
     "step": {
       "init": {
-        "title": "Modalità di inserimento parziale",
-        "description": "Scegli una modalità diversa per ogni parziale, valida per tutte le aree. Se scegli la modalità di un parziale nascosto, le due modalità si scambiano. Verifica le automazioni dopo le modifiche.",
+        "title": "Impostazioni By-alarm Plus",
+        "description": "Lo stato completo viene verificato ogni 30 secondi. Scegli una modalità diversa per ogni parziale, valida per tutte le aree. Se scegli la modalità di un parziale nascosto, le due modalità si scambiano. Verifica le automazioni dopo le modifiche.",
         "data": {
           "ParA": "Parziale A",
           "ParB": "Parziale B",
           "ParC": "Parziale C",
           "ParD": "Parziale D",
-          "push_probe": "Sottoscrizione push (sperimentale)",
-          "live_push": "Aggiorna le entità dagli eventi push (richiede una sottoscrizione)"
+          "live_push": "Abilita aggiornamenti in tempo reale"
         }
       }
     },
@@ -30,7 +29,7 @@
     },
     "abort": {
       "unavailable": "Dati del gateway non disponibili.",
-      "no_partials": "Nessun parziale SAIG2 disponibile per questo utente.",
+      "not_saig2": "Queste impostazioni richiedono un gateway By-alarm Plus.",
       "modes_changed": "Modalità disponibili cambiate. Riapri le opzioni."
     }
   },

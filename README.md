@@ -123,10 +123,10 @@ Settings -> Devices & services -> Add integration -> search for
 
 ## Features
 
-- `alarm_control_panel` entity with real-time state (updated every 30
-  seconds)
+- `alarm_control_panel` per area, with local WebSocket updates on compatible
+  By-alarm Plus gateways and a full status poll every 30 seconds
 - Commands: Disarm, Full Arm (Away), Home Arm (Home), Partial Arm (Night)
-  (on By-alarm Plus: Disarm, Full Arm and permitted partials A-D, experimental)
+  (on By-alarm Plus: Disarm, Full Arm and permitted partials A-D)
 - Extra attributes: open zones, tampered zones, bypassed zones, maintenance
   status
 
@@ -261,7 +261,7 @@ automatically:
   `arming`, and the attributes `stato_area` (`SFE_State_AreaStatus`:
   `Burglar`, `Technical`, `Memory`) and `tempo_di_uscita` expose the raw area
   status
-- **experimental** Disarm, Full Arm (Away) and Partial A-D per area, sent as
+- Disarm, Full Arm (Away) and Partials A-D per area, sent as
   `SFE_Cmd_Insert` with the JSON value used by the Vimar VIEW app
   (`{"mode":"Tot","special":false,"forced":false,"inhibitZones":false}`).
   The panel only offers the modes the gateway lists in
@@ -315,6 +315,26 @@ For **original SAIG** gateways, the mapping remains fixed:
 | Interno | Armed Home |
 | Parziale | Armed Night |
 
+## Real-time updates on By-alarm Plus
+
+**Enable real-time updates** is on by default for new and existing SAIG2
+entries. Find it under **Settings > Devices & services > Vimar By-alarm
+(SAIG) > Configure**, even if your user has no partial modes. Turn it off
+to use polling alone. Saving reloads the integration. A saved off setting
+is respected. Original SAIG gateways continue to use polling.
+
+The integration requests only supported fields found during discovery.
+These include area arming and exit time, zone activity and alarm memory,
+tamper, masking and control unit faults. Delivery depends on the gateway
+and firmware. If the gateway explicitly rejects the extended request, the
+integration tries the basic area and zone fields once. A failed subscription
+does not disable polling. Push events never trigger a full discovery.
+
+A matching area event can confirm a command immediately. Otherwise the
+existing confirmation loop requests status every two seconds for up to
+ten attempts. A notification received during a full read takes precedence
+for the affected fields. Unrelated fields still come from the full read.
+
 ## Connection recovery
 
 The full status poll stays at 30 seconds with or without push. The existing
@@ -332,7 +352,10 @@ attachments, reconnections, registration attempts and acceptances, keepalives,
 timeouts and recovered snapshots since setup. A recovered snapshot means
 state was read again after a failure or session change. Check
 `push_probe.registration` and `push_probe.current_session` separately to
-verify push registration. Reloading the integration resets these counters.
+verify push registration. For delivery, compare `live_push.applied` and
+`live_push.validated_fields` before and after a state change. A successful
+registration alone does not establish that every field sends updates.
+Reloading the integration resets these counters.
 
 ## By-alarm Plus arming refused (error 23)
 
@@ -363,11 +386,9 @@ Zone names appear in the user-facing error and are not added to the
 
 ## Known limitations
 
-- On By-alarm Plus, arming and disarming from Home Assistant are
-  experimental (the format comes from the Vimar VIEW app, tested so far
-  on a limited number of systems). Partial A has been tested on hardware.
-  Partials B-D have only been tested offline. Immediate activation,
-  forced arming and zone exclusion are not supported yet
+- On By-alarm Plus, Full Arm, Partial A and Disarm have been tested on
+  hardware. Partials B-D have only been tested offline. Immediate activation,
+  forced arming and zone exclusion are not supported yet.
 - The device password saved by VIEW Pro was stable in testing, but the
   gateway could theoretically regenerate it: if that happens, it would need
   to be updated in the integration's configuration

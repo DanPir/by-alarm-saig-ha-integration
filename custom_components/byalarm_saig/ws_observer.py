@@ -118,7 +118,6 @@ class WebSocketObserver:
                 **self.live_counts,
             },
             "push_probe": {
-                "scope": self.client.probe_scope,
                 "fallback_to_basic": self.client.probe_fallback,
                 "extended_error_code": self.client.extended_error,
                 "registration": self.client.probe_status,
