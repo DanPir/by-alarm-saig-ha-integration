@@ -198,7 +198,7 @@ python tools/byalarm_sai_client.py --host <IP> --username <email> \
    https://github.com/DanPir/by-alarm-saig-ha-integration, PR
    https://github.com/hacs/default/pull/10954 approvata e unita da frenck
    il 2026-10-24, quindi presente nella lista default (installabile senza
-   aggiungere il repository come custom). Ultima release: v0.9.7.
+   aggiungere il repository come custom). Ultima release: v0.9.8.
    Processo seguito, utile per le prossime release: bump di versione in
    `manifest.json`, commit + push, tag `vX.Y.Z`, attendere che HACS e
    hassfest siano verdi, poi pubblicare la release su GitHub (stessa
@@ -248,6 +248,16 @@ python tools/byalarm_sai_client.py --host <IP> --username <email> \
     `http://192.168.178.120:8123`; li' serve il "Default login". Dopo il
     login l'utente della scheda `seed` del browser integrato (origin
     `ha.dan-pir.net`) non e' admin (`system_log/list` -> Unauthorized).
+14. [FATTO] Modi parziali A-D sulla By-alarm Plus: PR #4 di Mauxx91, unita
+    il 2026-12-13 e rilasciata come v0.9.8. Default sulla Plus: ParA->Night,
+    ParB->Home, ParC->Vacation, ParD->Custom bypass, modificabile dalle
+    opzioni dell'integrazione (options flow `PartialOptionsFlow`, mappa in
+    `partial_modes.py`, salvata in `entry.options["partial_modes"]`). Sulla
+    SAIG originale Home=Int e Night=Par restano invariati. Testato su
+    hardware solo il Parziale A (da lui); 53 test offline. NON ancora
+    installata/verificata sul nostro HA. Nota: dalle sessioni cloud di
+    Claude Code GitHub rifiuta la creazione di tag e release (git push del
+    tag e API): vanno fatti dall'utente o da una sessione sul PC.
 
 ## Sicurezza / cose a cui fare attenzione
 
