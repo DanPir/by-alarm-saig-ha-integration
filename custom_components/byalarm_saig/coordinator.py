@@ -54,6 +54,7 @@ class ByAlarmCoordinator(DataUpdateCoordinator[SystemStatus]):
         self.area_idsf = area_idsf
         self._confirm_targets: dict[int, str] = {}
         self._confirm_task: asyncio.Task | None = None
+        self._zone_waiters: dict[asyncio.Future, tuple[int, set[int]]] = {}
         self._insert_versions: dict[int, int] = {}
         self._published_session: int | None = None
         self._capture: Changes | None = None
@@ -61,6 +62,25 @@ class ByAlarmCoordinator(DataUpdateCoordinator[SystemStatus]):
         observer.live_enabled = entry.options.get(CONF_LIVE_PUSH) is True and client.probe_scope != "off"
         if observer.live_enabled:
             client.on_event = self._handle_event
+
+    async def async_wait_for_zone_open(self, zone_ids: set[int]) -> set[int]:
+        """Wait only for a relevant opening on the current live subscription."""
+        client = self.client
+        if not (self.ws_observer.live_enabled and self.last_update_success and client.connected
+                and client.probe_status == "accepted"
+                and client.probe_session == client.ws_sessions == self._published_session):
+            return set()
+        targets = {key for key in zone_ids if "SFE_State_Opened" in client.probe_targets.get(key, ())}
+        if not targets:
+            return set()
+        future = asyncio.get_running_loop().create_future()
+        self._zone_waiters[future] = (client.ws_sessions, targets)
+        try:
+            return await asyncio.wait_for(future, timeout=1.0)
+        except TimeoutError:
+            return set()
+        finally:
+            del self._zone_waiters[future]
 
     def _handle_event(self, message: dict) -> None:
         """Run synchronously on the reader's event loop, without scheduling a refresh."""
@@ -85,6 +105,12 @@ class ByAlarmCoordinator(DataUpdateCoordinator[SystemStatus]):
             counts["deferred"] += 1
             return
         updated = merge_changes(self.data, changes)
+        for future, (session, targets) in self._zone_waiters.items():
+            if session == client.ws_sessions and not future.done():
+                opened = {z.idsf for z in updated.zones if z.idsf in targets and not z.excluded
+                          and changes.get((z.idsf, "SFE_State_Opened")) is True}
+                if opened:
+                    future.set_result(opened)
         confirmed = False
         for area in updated.areas:
             if (area.idsf, "SFE_State_Insert") in changes:

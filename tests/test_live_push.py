@@ -134,6 +134,43 @@ class LiveTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result.zones[0].opened)
         self.assertFalse(result.zones[0].tamper)
 
+    async def test_late_zone_after_rejection(self):
+        from test_panels import acp, Entry, HomeAssistantError
+        panel = acp.ByAlarmPanel(self.co, Entry(), 10, "House", False)
+
+        async def reject():
+            raise api.ByAlarmError(23, "doaction")
+
+        task = asyncio.create_task(panel._run_command("Tot", reject()))
+        await asyncio.sleep(0)
+        self.assertIsNone(panel._pending)
+        self.client.on_event(event(Opened=False))
+        await asyncio.sleep(.352)
+        self.assertFalse(task.done())
+        self.client.on_event(event(Opened=True))
+        with self.assertRaises(HomeAssistantError) as caught:
+            await task
+        self.assertEqual(caught.exception.translation_key, "arm_rejected_late_zones")
+        self.assertEqual(caught.exception.translation_placeholders, {"zones": "Window"})
+        self.assertFalse(self.co._zone_waiters)
+        self.co.async_refresh.assert_not_called()
+
+    async def test_zone_wait_timeout_and_unsubscribed(self):
+        with patch.object(asyncio, "wait_for", side_effect=TimeoutError) as wait:
+            self.assertFalse(await self.co.async_wait_for_zone_open({99}))
+            wait.assert_not_called()
+            self.assertFalse(await self.co.async_wait_for_zone_open({20}))
+            self.assertEqual(wait.call_args.kwargs["timeout"], 1.0)
+        self.assertFalse(self.co._zone_waiters)
+
+    async def test_zone_wait_cancelled(self):
+        task = asyncio.create_task(self.co.async_wait_for_zone_open({20}))
+        await asyncio.sleep(0)
+        task.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+        self.assertFalse(self.co._zone_waiters)
+
     async def test_batch_and_duplicates(self):
         old = self.co.data
         msg = event(10, Insert="ParA", ExitTimeBuzzer="True", AreaStatus="[Burglar,Memory]")

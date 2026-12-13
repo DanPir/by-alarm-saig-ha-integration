@@ -332,6 +332,12 @@ zones assigned to the requested area are shown, once per name. Without
 usable area membership or activity, the message stays generic. Polling alone
 can miss short events, as can activity entirely between the two observations.
 
+If neither observation shows activity and live zone push is available,
+the panel clears its pending state immediately and waits up to one second
+for the first relevant opening before displaying the error. A field test
+showed a push arriving 352 ms after the rejection. Late activity is labelled
+separately because it may have started after the attempt.
+
 This adds no extra gateway requests, retries or changes to arming behavior.
 Zone names appear in the user-facing error and are not added to the
 `last_arm_rejection` diagnostic.

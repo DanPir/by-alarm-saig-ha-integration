@@ -123,6 +123,9 @@ def status(blocks):
 class FakeCoord:
     last_update_success = True
 
+    async def async_wait_for_zone_open(self, zone_ids):
+        return set()
+
     def __init__(self, data, area_idsf):
         self.data = data; self.area_idsf = area_idsf; self.calls = []
 

@@ -227,11 +227,19 @@ class ByAlarmPanel(CoordinatorEntity[ByAlarmCoordinator], AlarmControlPanelEntit
         return {z.idsf for z in status.zones
                 if z.opened and not z.excluded and z.zone_id in area.zone_ids}
 
-    def _arm_rejection(self, before: set[int]) -> HomeAssistantError:
+    async def _arm_rejection(self, before: set[int]) -> HomeAssistantError:
         # A PIR may have returned to idle while waiting for the gateway.
         active = before | self._active_zone_ids()
         status = self.coordinator.data
         area = self._area()
+        late = False
+        if (not active and status and area and isinstance(area.zone_ids, list)
+                and area.zone_ids and self.coordinator.last_update_success):
+            eligible = {z.idsf for z in status.zones if z.zone_id in area.zone_ids and not z.excluded}
+            active = await self.coordinator.async_wait_for_zone_open(eligible)
+            late = bool(active)
+            status = self.coordinator.data
+            area = self._area()
         names = []
         if (status and status.saig2 and area and isinstance(area.zone_ids, list)
                 and self.coordinator.last_update_success):
@@ -240,9 +248,10 @@ class ByAlarmPanel(CoordinatorEntity[ByAlarmCoordinator], AlarmControlPanelEntit
                 if z.idsf in active and z.zone_id in area.zone_ids and not z.excluded
                 and isinstance(z.name, str) and z.name.strip()
             ))
+        key = "arm_rejected_late_zones" if late else "arm_rejected_active_zones"
         return HomeAssistantError(
             translation_domain=DOMAIN,
-            translation_key="arm_rejected_active_zones" if names else "arm_rejected",
+            translation_key=key if names else "arm_rejected",
             translation_placeholders={"zones": ", ".join(names)} if names else {},
         )
 
@@ -260,5 +269,5 @@ class ByAlarmPanel(CoordinatorEntity[ByAlarmCoordinator], AlarmControlPanelEntit
             if isinstance(err, ByAlarmError):
                 _LOGGER.error("Comando rifiutato dal gateway By-alarm: %s", err)
                 if arming_plus and err.function == "doaction" and err.code == 23:
-                    raise self._arm_rejection(before) from err
+                    raise await self._arm_rejection(before) from err
             raise

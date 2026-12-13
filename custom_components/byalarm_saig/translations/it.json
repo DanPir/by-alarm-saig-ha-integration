@@ -3,6 +3,9 @@
     "arm_rejected": {
       "message": "La centrale ha rifiutato l'inserimento (errore 23)."
     },
+    "arm_rejected_late_zones": {
+      "message": "La centrale ha rifiutato l'inserimento (errore 23). Attività segnalata subito dopo il rifiuto: {zones}."
+    },
     "arm_rejected_active_zones": {
       "message": "La centrale ha rifiutato l'inserimento (errore 23). Zone attive durante il tentativo: {zones}."
     }
