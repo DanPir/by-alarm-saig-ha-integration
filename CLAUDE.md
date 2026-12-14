@@ -20,6 +20,10 @@ custom_components/byalarm_saig/   integrazione Home Assistant (HACS-ready)
                                    credenziali connettendosi davvero al gateway)
   const.py
   coordinator.py                  DataUpdateCoordinator, polling ogni 30s
+                                   (+ push opzionale e riconnessione)
+  push.py                         applica le notifiche changestatus (Plus)
+  ws_observer.py, diagnostics.py  contatori per la diagnostica scaricabile
+  partial_modes.py                mappa parziali A-D -> modi HA (Plus)
   alarm_control_panel.py          entita' principale
   binary_sensor.py                zone + stato sistema
   www/byalarm-card.js             card Lovelace custom (incapsula la card
@@ -254,10 +258,26 @@ python tools/byalarm_sai_client.py --host <IP> --username <email> \
     opzioni dell'integrazione (options flow `PartialOptionsFlow`, mappa in
     `partial_modes.py`, salvata in `entry.options["partial_modes"]`). Sulla
     SAIG originale Home=Int e Night=Par restano invariati. Testato su
-    hardware solo il Parziale A (da lui); 53 test offline. NON ancora
-    installata/verificata sul nostro HA. Nota: dalle sessioni cloud di
-    Claude Code GitHub rifiuta la creazione di tag e release (git push del
-    tag e API): vanno fatti dall'utente o da una sessione sul PC.
+    hardware solo il Parziale A (da lui); 53 test offline. Sulla nostra
+    SAIG verificata il 2026-12-14 insieme al punto 15. Nota: dalle sessioni
+    cloud di Claude Code GitHub rifiuta la creazione di tag e release (git
+    push del tag e API): vanno fatti dall'utente o da una sessione sul PC.
+15. [FATTO] Aggiornamenti in tempo reale (register/changestatus, solo Plus,
+    **opt-in**: `DEFAULT_LIVE_PUSH = False`) e riconnessione automatica
+    (tutti i gateway, indipendente dall'opzione): PR #6 di Mauxx91, unita il
+    2026-12-14 e rilasciata come v0.9.9. 105 test Python + 3 della card.
+    Sulla SAIG (HA 2026.12.2) verificati il 2026-12-14: caricamento, 28
+    entita' disponibili, aggiornamento sensori, inserimento Home e
+    disinserimento. NON provata la riconnessione dopo perdita di rete.
+    Backup della v0.9.7 che girava prima, sulla share di HA:
+    `\\192.168.178.120\config\byalarm_saig.bak-v0.9.7-20261214` (da
+    cancellare quando l'utente conferma). Il riavvio di HA richiede un
+    utente admin: lo fa l'utente.
+16. [APERTO] Issue #5 (Seresam): supporto agli account utente senza View Pro
+    (porta di attach presa dalla risposta `session`, `userapp`/`2.4`).
+    Abbiamo chiesto di NON scegliere il clientinfo dallo username (anche
+    gli account installer sono email): opzione esplicita o fallback dopo
+    attach rifiutato. Seresam fara' la PR ora che la #6 e' unita.
 
 ## Sicurezza / cose a cui fare attenzione
 
