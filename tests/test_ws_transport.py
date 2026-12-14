@@ -21,7 +21,6 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.client = api.ByAlarmClient(*(["synthetic"] * 7))
         self.observer = coord_mod.WebSocketObserver(self.client)
-        self.client.on_event = self.observer.observe
         self.client.connected = True
         self.reader = self.client._reader = asyncio.StreamReader()
         self.writer = self.client._writer = Mock(drain=AsyncMock())
@@ -62,30 +61,21 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                 })
             }])
         self.assertEqual(caught.exception.code, 23)
-        diag = self.observer.report()["last_arm_rejection"]
-        self.assertEqual(diag["error_code"], 23)
-        item = diag["response_shape"]["result"]["sample_types"][0]
-        self.assertEqual(item["value"]["encoded_json"]["openzones"]["count"], 2)
-        self.assertNotIn("private", json.dumps(diag))
-        self.assertNotIn("98765", json.dumps(diag))
+        self.assertEqual(caught.exception.function, "doaction")
+        self.assertNotIn("private-", json.dumps(self.observer.report()))
 
-    async def test_last_rejection_survives_success_and_disarm(self):
-        self.assertIsNone(self.observer.report()["last_arm_rejection"])
-        with self.assertRaises(api.ByAlarmError):
-            await self.insert_reply("Tot", 23)
-        diag = self.observer.report()["last_arm_rejection"]
-        self.assertEqual(diag["response_shape"], {})
-        await self.insert_reply("Tot", 0)
-        with self.assertRaises(api.ByAlarmError):
-            await self.insert_reply("Dis", 2)
-        self.assertEqual(self.observer.report()["last_arm_rejection"], diag)
+    async def test_unknown_reply_type_matches_pending_attach(self):
+        future = self.pending()
+        await self.receive(frame(0x81, b'{"type":"unknown","msgid":1,"function":"attach"}'))
+        self.assertEqual(future.result()["function"], "attach")
 
-    def test_rejection_shape_bounded(self):
-        shape = api._rejection_shape({"args": [1] * 1000, "details": "[" * 2000,
-                                      "result": [[[[[[["private"]]]]]]]})
-        self.assertEqual(len(shape["args"]["sample_types"]), 3)
-        self.assertIn("truncated", json.dumps(shape))
-        self.assertNotIn("private", json.dumps(shape))
+    async def test_unknown_type_with_other_id_does_not_resolve_request(self):
+        future = self.pending()
+        await self.receive(
+            frame(0x81, b'{"type":"unknown","msgid":2}'),
+            frame(0x81, b'{"type":"response","msgid":1}'),
+        )
+        self.assertEqual(future.result()["msgid"], 1)
 
     async def test_fragmented_utf8_with_interleaved_ping_and_pong(self):
         future = self.pending()
@@ -103,12 +93,11 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
     async def test_collision_does_not_consume_pending_request(self):
         future = self.pending()
         notifications = [frame(0x81, json.dumps({"type": kind, "msgid": "1"}).encode())
-                         for kind in ("request", "event", "notification", "unknown")]
+                         for kind in ("request", "event", "notification")]
         await self.receive(*notifications, frame(0x81, b'{"msgid":1,"type":"response","result":[]}'))
         self.assertEqual(future.result()["result"], [])
         report = self.observer.report()
-        self.assertEqual(report["transport"]["id_collisions"], 4)
-        self.assertEqual(report["unmatched_total"], 4)
+        self.assertEqual(report["transport"]["id_collisions"], 3)
         self.assertEqual(report["matched_responses"], 1)
 
     async def test_invalid_messages_do_not_hide_next_legacy_reply(self):

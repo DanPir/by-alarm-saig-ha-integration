@@ -17,7 +17,7 @@ import socket
 import ssl
 import string
 import struct
-from collections import Counter, deque
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Callable, Optional
@@ -71,58 +71,10 @@ ERROR_MESSAGES = {
 }
 
 
-# Only protocol labels can appear in diagnostics. Unknown keys may themselves be private.
-_REJECTION_FIELDS = frozenset({
-    "result", "args", "params", "data", "details", "detail", "errors", "errorinfo",
-    "errorcode", "reason", "message", "code", "value", "elements", "idsf", "sfetype",
-    "zone", "zones", "zoneid", "zoneids", "openzones", "openedzones", "activezones",
-    "blockingzones", "blockedzones", "sfe_state_opened", "sfe_state_zones",
-})
-
-
-def _rejection_shape(response: dict) -> dict:
-    """Summarize bounded samples, including JSON encoded inside protocol strings."""
-    remaining = 64
-
-    def shape(value, depth):
-        nonlocal remaining
-        if depth > 6 or not remaining:
-            return "truncated"
-        remaining -= 1
-        if isinstance(value, dict):
-            fields = {}
-            unknown = 0
-            for key, child in value.items():
-                if depth == 0 and key in ("source", "target", "token", "msgid", "type", "function", "error"):
-                    continue
-                label = key.lower() if len(key) <= 40 else ""
-                if label in _REJECTION_FIELDS:
-                    fields[label] = shape(child, depth + 1)
-                else:
-                    unknown += 1
-            if unknown:
-                fields["unknown_count"] = unknown
-            return fields
-        if isinstance(value, list):
-            return {"count": len(value), "sample_types": [shape(v, depth + 1) for v in value[:3]]}
-        if isinstance(value, str):
-            if len(value) <= 4096 and value.lstrip().startswith(("[", "{")):
-                try:
-                    decoded = json.loads(value)
-                except (ValueError, RecursionError):
-                    return "str"
-                return {"encoded_json": shape(decoded, depth + 1)}
-            return "str"
-        return "null" if value is None else type(value).__name__
-
-    return shape(response, 0)
-
-
 class ByAlarmError(Exception):
     """Errore restituito dal gateway (codice IPErrorType)."""
 
     def __init__(self, code: int, function: str):
-        self.response_shape: dict | None = None
         self.code = code
         self.function = function
         friendly = ERROR_MESSAGES.get(code, "")
@@ -248,7 +200,7 @@ def _make_ssl_context() -> ssl.SSLContext:
 
 
 MAX_WS_MESSAGE_BYTES = 16 * 1024 * 1024
-BASE_PROBE_FIELDS = {
+BASE_SUBSCRIPTION_FIELDS = {
     "SS_Area_Saig2": ("SFE_State_Insert", "SFE_State_AreaStatus", "SFE_State_ExitTimeBuzzer"),
     "SS_Zone": ("SFE_State_Opened",),
 }
@@ -263,8 +215,8 @@ ANOMALY_FIELDS = tuple("SFE_State_" + name for name in (
     "BatteryDisconnected", "BatteryShortCircuit", "BatteryInefficiency",
     "PSTNNoLine", "GSMNoLine", "GSMJamming", "SomeDeviceBatteryLow",
 ))
-PROBE_FIELDS = {
-    "SS_Area_Saig2": (*BASE_PROBE_FIELDS["SS_Area_Saig2"], "SFE_State_ZoneAlarm"),
+SUBSCRIPTION_FIELDS = {
+    "SS_Area_Saig2": (*BASE_SUBSCRIPTION_FIELDS["SS_Area_Saig2"], "SFE_State_ZoneAlarm"),
     "SS_Zone": (*ZONE_FLAGS, "SFE_State_AlarmInfo"),
     "SS_SaiPlant_ControlUnitAnomalies": ANOMALY_FIELDS,
     "SS_SaiPlant_Keyboard": ("SFE_State_DeviceTamper",),
@@ -333,21 +285,18 @@ class ByAlarmClient:
 
         self._msgid_counter = 0
         self._pending: dict[str, asyncio.Future] = {}
-        self._timed_out: deque[str] = deque(maxlen=64)
-        self._completed: deque[str] = deque(maxlen=64)
         self.ws_sessions = 0
         self.matched_responses = 0
         self.ws_counts: Counter[str] = Counter()
         # Only runtime clients opt in. Validation and reauthentication never subscribe.
         self.push_enabled = push_enabled
-        self.probe_status = "waiting" if push_enabled else "disabled"
-        self.probe_session: int | None = None
-        self.probe_error: int | None = None
-        self.probe_targets: dict[int, list[str]] = {}
-        self.probe_fallback = False
+        self.subscription_status = "waiting" if push_enabled else "disabled"
+        self.subscription_session: int | None = None
+        self.subscription_error: int | None = None
+        self.subscription_targets: dict[int, list[str]] = {}
+        self.subscription_fallback = False
         self.extended_error: int | None = None
-        self.last_arm_rejection: dict | None = None
-        self.probe_acks = 0
+        self.subscription_acks = 0
 
         self._reader_task: Optional[asyncio.Task] = None
         self._keepalive_task: Optional[asyncio.Task] = None
@@ -481,10 +430,8 @@ class ByAlarmClient:
                 resp = await fut
         except TimeoutError as err:
             self.ws_counts["request_timeouts"] += 1
-            if writer is self._writer:
-                self._timed_out.append(msgid)
-                if function == "sfdiscovery":
-                    self._drop_session("discovery_timeout")
+            if writer is self._writer and function == "sfdiscovery":
+                self._drop_session("discovery_timeout")
             raise ByAlarmConnectionError(f"nessuna risposta a '{function}' entro {timeout}s") from err
         except OSError as err:
             if writer is self._writer:
@@ -502,10 +449,7 @@ class ByAlarmClient:
         if resp.get("error", 0) != 0:
             if type(resp["error"]) is not int:
                 raise ByAlarmConnectionError("Unexpected gateway error format")
-            error = ByAlarmError(resp["error"], function)
-            if function == "doaction":
-                error.response_shape = _rejection_shape(resp)
-            raise error
+            raise ByAlarmError(resp["error"], function)
         return resp
 
     async def _reader_loop(self):
@@ -527,21 +471,18 @@ class ByAlarmClient:
                 elif not isinstance(msgid, str):
                     msgid = None
                 kind = obj.get("type")
-                # Legacy replies may omit type. Never consume a pending request
-                # for an explicitly different message type sharing its ID.
-                reply = kind in ("response", "error") or "type" not in obj
+                # Original SAIG replies may use an unfamiliar type or omit it.
+                # Gateway-initiated messages can reuse an outstanding request ID.
+                reply = kind not in ("request", "event", "notification")
                 if kind not in ("response", "error", "request", "event", "notification"):
                     self.ws_counts["unclassified"] += 1
                 if not reply and msgid in self._pending:
                     self.ws_counts["id_collisions"] += 1
                 fut = self._pending.pop(msgid, None) if reply else None
                 if fut and not fut.done():
-                    self._completed.append(msgid)
                     self.matched_responses += 1
                     fut.set_result(obj)
-                elif self.on_event:
-                    if fut and fut.cancelled():
-                        self._timed_out.append(msgid)
+                elif not reply and self.on_event:
                     try:
                         self.on_event(obj)
                     except Exception:
@@ -576,19 +517,6 @@ class ByAlarmClient:
             self.last_disconnect = {"reason": reason, "utc": datetime.now(timezone.utc).isoformat()}
             if self.on_disconnect:
                 self.on_disconnect()
-
-    def message_correlation(self, obj: dict) -> str:
-        """Report recent ID matches without exporting identifiers."""
-        key = obj.get("msgid")
-        if type(key) is int:
-            key = str(key)
-        if not isinstance(key, str) or not key:
-            return "no_id"
-        if key in self._timed_out:
-            return "expired_id"
-        if key in self._completed:
-            return "repeated_id"
-        return "unmatched_id"
 
     async def _keepalive_loop(self):
         try:
@@ -661,14 +589,12 @@ class ByAlarmClient:
         self._msgid_counter = 0
         self.ws_sessions += 1
         if self.push_enabled:
-            self.probe_status = "waiting"
-            self.probe_session = None
-            self.probe_fallback = False
+            self.subscription_status = "waiting"
+            self.subscription_session = None
+            self.subscription_fallback = False
             self.extended_error = None
-            self.probe_targets.clear()
-            self.probe_error = None
-        self._timed_out.clear()
-        self._completed.clear()
+            self.subscription_targets.clear()
+            self.subscription_error = None
         try:
             self._reader_task = asyncio.create_task(self._reader_loop())
 
@@ -768,61 +694,61 @@ class ByAlarmClient:
         )
         check_session()
         status = self._parse_sai_discovery(resp["result"])
-        if not status.saig2 and self.probe_status == "waiting":
-            self.probe_status = "unsupported"
-        if status.saig2 and self.probe_status == "waiting":
-            await self._probe_registration(resp["result"])
+        if not status.saig2 and self.subscription_status == "waiting":
+            self.subscription_status = "unsupported"
+        if status.saig2 and self.subscription_status == "waiting":
+            await self._register_subscription(resp["result"])
             check_session()
         return status
 
-    async def _probe_registration(self, blocks: list) -> None:
+    async def _register_subscription(self, blocks: list) -> None:
         """Retry the proven subset only after an explicit extended registration rejection."""
         baseline: dict[int, list[str]] = {}
-        self.probe_session = self.ws_sessions
+        self.subscription_session = self.ws_sessions
         for block in blocks:
             kind, key = block.get("sstype"), block.get("idsf")
-            if type(key) is not int or kind not in PROBE_FIELDS:
+            if type(key) is not int or kind not in SUBSCRIPTION_FIELDS:
                 continue
-            fields = [name for name in PROBE_FIELDS[kind]
+            fields = [name for name in SUBSCRIPTION_FIELDS[kind]
                       if any(e.get("sfetype") == name for e in block.get("elements", []))]
             if fields:
-                self.probe_targets[key] = fields
-                basic = [name for name in fields if name in BASE_PROBE_FIELDS.get(kind, ())]
+                self.subscription_targets[key] = fields
+                basic = [name for name in fields if name in BASE_SUBSCRIPTION_FIELDS.get(kind, ())]
                 if basic:
                     baseline[key] = basic
-        if not self.probe_targets:
-            self.probe_status = "no_targets"
+        if not self.subscription_targets:
+            self.subscription_status = "no_targets"
             return
         await self._register_targets()
-        if self.probe_status == "rejected" and self.connected and baseline and baseline != self.probe_targets:
-            self.probe_fallback = True
-            self.extended_error = self.probe_error
-            self.probe_error = None
-            self.probe_targets = baseline
+        if self.subscription_status == "rejected" and self.connected and baseline and baseline != self.subscription_targets:
+            self.subscription_fallback = True
+            self.extended_error = self.subscription_error
+            self.subscription_error = None
+            self.subscription_targets = baseline
             await self._register_targets()
 
     async def _register_targets(self) -> None:
         session = self.ws_sessions
         self.ws_counts["registration_attempts"] += 1
-        self.probe_status = "pending"
-        args = [{"idsf": key, "sfetype": fields} for key, fields in self.probe_targets.items()]
+        self.subscription_status = "pending"
+        args = [{"idsf": key, "sfetype": fields} for key, fields in self.subscription_targets.items()]
         try:
             reply = await self._send_and_wait("register", args=args, timeout=5)
         except asyncio.CancelledError:
             if session == self.ws_sessions:
-                self.probe_status = "waiting"
-                self.probe_session = None
-                self.probe_targets.clear()
+                self.subscription_status = "waiting"
+                self.subscription_session = None
+                self.subscription_targets.clear()
             raise
         except ByAlarmError as err:
             if session != self.ws_sessions:
                 raise ByAlarmConnectionError("Session changed during registration") from err
-            self.probe_status = "rejected"
-            self.probe_error = err.code if type(err.code) is int else None
+            self.subscription_status = "rejected"
+            self.subscription_error = err.code if type(err.code) is int else None
         except ByAlarmConnectionError:
             if session != self.ws_sessions:
                 raise
-            self.probe_status = "no_reply"
+            self.subscription_status = "no_reply"
             if not self.connected:
                 raise
         else:
@@ -832,15 +758,15 @@ class ByAlarmClient:
                 reply.get("type") == "response" and reply.get("function") == "register"
                 and type(reply.get("error")) is int and reply["error"] == 0
             )
-            self.probe_status = "accepted" if accepted else "unexpected_reply"
+            self.subscription_status = "accepted" if accepted else "unexpected_reply"
             if accepted:
                 self.ws_counts["registrations"] += 1
 
-    def is_probe_change(self, message: dict) -> bool:
+    def is_subscription_change(self, message: dict) -> bool:
         """Check session and direction before processing a notification."""
         return (
-            self.probe_session == self.ws_sessions
-            and self.probe_status in ("pending", "accepted", "no_reply", "unexpected_reply")
+            self.subscription_session == self.ws_sessions
+            and self.subscription_status in ("pending", "accepted", "no_reply", "unexpected_reply")
             and message.get("type") == "request"
             and message.get("function") == "changestatus"
             and message.get("source") == self.duid
@@ -848,7 +774,7 @@ class ByAlarmClient:
         )
 
     async def _ack_change_if_required(self, message: dict) -> None:
-        if not self.is_probe_change(message):
+        if not self.is_subscription_change(message):
             return
         params = message.get("params")
         key = message.get("msgid")
@@ -863,7 +789,7 @@ class ByAlarmClient:
         }
         self._writer.write(_build_ws_frame(json.dumps(response)))
         await asyncio.wait_for(self._writer.drain(), timeout=REQUEST_TIMEOUT)
-        self.probe_acks += 1
+        self.subscription_acks += 1
 
     def _parse_sai_discovery(self, blocks: list) -> SystemStatus:
         def get_elem(elements, sfetype):
@@ -999,14 +925,4 @@ class ByAlarmClient:
         """By-alarm Plus: inserisce ("Tot", "ParA".."ParD") o disinserisce ("Dis") un'area."""
         value = json.dumps({"mode": mode, "special": special, "forced": False, "inhibitZones": False},
                            separators=(",", ":"))
-        try:
-            await self._do_area_action(area_idsf, SAIG2_INSERT_COMMAND, value)
-        except ByAlarmError as err:
-            if mode != "Dis" and err.function == "doaction":
-                self.last_arm_rejection = {
-                    "utc": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
-                    "session": self.ws_sessions,
-                    "error_code": err.code,
-                    "response_shape": err.response_shape,
-                }
-            raise
+        await self._do_area_action(area_idsf, SAIG2_INSERT_COMMAND, value)

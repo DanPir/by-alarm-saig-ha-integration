@@ -130,7 +130,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     )
 
     observer = WebSocketObserver(client)
-    client.on_event = observer.observe
     try:
         await client.connect()
     except ByAlarmAuthError as err:

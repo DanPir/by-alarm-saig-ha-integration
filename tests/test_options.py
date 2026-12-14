@@ -44,19 +44,24 @@ class OptionsTests(unittest.IsolatedAsyncioTestCase):
         coordinator = SimpleNamespace(data=self.status, last_update_success=True)
         flow.hass = SimpleNamespace(data={const.DOMAIN: {"test": coordinator}})
 
-    async def test_enabled_by_default_without_partials(self):
+    async def test_disabled_by_default_without_partials(self):
+        form = await self.flow.async_step_init()
+        self.assertEqual(form["data_schema"], {("live_push", False): bool})
+
+    async def test_opt_in_without_partials(self):
+        result = await self.flow.async_step_init({"live_push": True})
+        self.flow.config_entry.options = result["data"]
         form = await self.flow.async_step_init()
         self.assertEqual(form["data_schema"], {("live_push", True): bool})
 
-    async def test_save_cleans_preview_option_and_respects_off(self):
+    async def test_save_preserves_mapping_and_explicit_choice(self):
         self.status.areas[0].insert_modes["ParA"] = {}
-        self.flow.config_entry.options = {"push_probe": "both", "live_push": False, "other": 1}
+        self.flow.config_entry.options = {"live_push": True, "other": 1}
         form = await self.flow.async_step_init()
-        self.assertIn(("live_push", False), form["data_schema"])
+        self.assertIn(("live_push", True), form["data_schema"])
         self.assertEqual(len(form["data_schema"]), 2)
         result = await self.flow.async_step_init({"ParA": "armed_home", "live_push": False})
         saved = result["data"]
-        self.assertNotIn("push_probe", saved)
         self.assertFalse(saved["live_push"])
         self.assertEqual(saved["other"], 1)
         self.assertEqual(saved[partials.CONF_PARTIAL_MODES]["ParB"], "armed_night")

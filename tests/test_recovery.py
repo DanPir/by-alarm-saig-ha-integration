@@ -5,15 +5,15 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 from test_panels import api, coord_mod, const, area, status
-from test_push_probe import AREA, ZONE, OK, make_client
+from test_subscription import AREA, ZONE, OK, make_client
 
 
 class RecoveryTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         client = self.client = make_client()
         client._writer = self.writer = Mock(drain=AsyncMock())
-        client.probe_status = "accepted"
-        client.probe_session = 1
+        client.subscription_status = "accepted"
+        client.subscription_session = 1
         self.observer = coord_mod.WebSocketObserver(client)
         entry = SimpleNamespace(options={const.CONF_LIVE_PUSH: True})
         entry.async_create_background_task = lambda hass, coro, name: asyncio.create_task(coro)
@@ -111,13 +111,13 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
 
         async def late_reply(*args, **kwargs):
             c.ws_sessions += 1
-            c.probe_status = "waiting"
+            c.subscription_status = "waiting"
             return OK
 
         c._send_and_wait = late_reply
         with self.assertRaises(api.ByAlarmConnectionError):
-            await c._probe_registration([AREA, ZONE])
-        self.assertEqual(c.probe_status, "waiting")
+            await c._register_subscription([AREA, ZONE])
+        self.assertEqual(c.subscription_status, "waiting")
         self.assertEqual(c.ws_counts["registrations"], 0)
 
     async def test_eof_to_recovered_subscription(self):
@@ -137,8 +137,8 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
             c._keepalive_loop = AsyncMock()
             c._ws_recv = AsyncMock(return_value=None)
             await self.co._recovery_task
-        self.assertEqual(c.probe_session, 2)
-        self.assertEqual(c.probe_status, "accepted")
+        self.assertEqual(c.subscription_session, 2)
+        self.assertEqual(c.subscription_status, "accepted")
         self.assertEqual(self.co._published_session, 2)
         report = self.observer.report()["stability"]
         for key in ("reconnections", "registrations", "disconnects", "recovered_snapshots"):

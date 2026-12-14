@@ -123,7 +123,7 @@ Settings -> Devices & services -> Add integration -> search for
 
 ## Features
 
-- `alarm_control_panel` per area, with local WebSocket updates on compatible
+- `alarm_control_panel` per area, with optional local WebSocket updates on compatible
   By-alarm Plus gateways and a full status poll every 30 seconds
 - Commands: Disarm, Full Arm (Away), Home Arm (Home), Partial Arm (Night)
   (on By-alarm Plus: Disarm, Full Arm and permitted partials A-D)
@@ -317,11 +317,11 @@ For **original SAIG** gateways, the mapping remains fixed:
 
 ## Real-time updates on By-alarm Plus
 
-**Enable real-time updates** is on by default for new and existing SAIG2
-entries. Find it under **Settings > Devices & services > Vimar By-alarm
-(SAIG) > Configure**, even if your user has no partial modes. Turn it off
-to use polling alone. Saving reloads the integration. A saved off setting
-is respected. Original SAIG gateways continue to use polling.
+Real-time updates are off by default, including after an upgrade. To opt in,
+go to **Settings > Devices & services > Vimar By-alarm (SAIG) > Configure**
+and select **Enable real-time updates (By-alarm Plus / SAIG2 only)**.
+This option is available even without partial modes. Saving reloads the integration. Previously saved
+choices are preserved. Original SAIG gateways use polling only.
 
 The integration requests only supported fields found during discovery.
 These include area arming and exit time, zone activity and alarm memory,
@@ -337,6 +337,9 @@ for the affected fields. Unrelated fields still come from the full read.
 
 ## Connection recovery
 
+Connection recovery applies to both original SAIG and SAIG2 gateways and
+is independent of the real-time updates option.
+
 The full status poll stays at 30 seconds with or without push. The existing
 keepalive waits 25 seconds between checks and allows 10 seconds for a reply.
 A quiet sensor is not evidence that the connection has failed.
@@ -351,7 +354,7 @@ In downloaded diagnostics, `data.websocket.stability` counts successful
 attachments, reconnections, registration attempts and acceptances, keepalives,
 timeouts and recovered snapshots since setup. A recovered snapshot means
 state was read again after a failure or session change. Check
-`push_probe.registration` and `push_probe.current_session` separately to
+`subscription.registration` and `subscription.current_session` separately to
 verify push registration. For delivery, compare `live_push.applied` and
 `live_push.validated_fields` before and after a state change. A successful
 registration alone does not establish that every field sends updates.
@@ -381,8 +384,7 @@ showed a push arriving 352 ms after the rejection. Late activity is labelled
 separately because it may have started after the attempt.
 
 This adds no extra gateway requests, retries or changes to arming behavior.
-Zone names appear in the user-facing error and are not added to the
-`last_arm_rejection` diagnostic.
+WebSocket diagnostics do not retain command replies or zone names.
 
 ## Known limitations
 

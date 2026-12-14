@@ -38,7 +38,7 @@ def make_client(enabled=True):
     return client
 
 
-class ProbeTests(unittest.IsolatedAsyncioTestCase):
+class SubscriptionTests(unittest.IsolatedAsyncioTestCase):
     async def poll(self, client, reply=OK, blocks=None):
         response = {"result": [AREA, ZONE] if blocks is None else blocks}
         client._send_and_wait = AsyncMock(side_effect=[{}, {}, response, reply])
@@ -56,7 +56,7 @@ class ProbeTests(unittest.IsolatedAsyncioTestCase):
                 {"idsf": i, "sfetype": ["SFE_State_Insert" if i == 10 else "SFE_State_Opened"]}
                 for i in ids
             ])
-            self.assertEqual(client.probe_status, "accepted")
+            self.assertEqual(client.subscription_status, "accepted")
             await self.poll(client, blocks=blocks)
             self.assertEqual(client._send_and_wait.await_count, 3)
 
@@ -69,18 +69,18 @@ class ProbeTests(unittest.IsolatedAsyncioTestCase):
             client = make_client(enabled)
             await self.poll(client, blocks=blocks)
             self.assertEqual(client._send_and_wait.await_count, 3)
-            self.assertFalse(client.probe_targets)
-            self.assertEqual(client.probe_status, expected)
+            self.assertFalse(client.subscription_targets)
+            self.assertEqual(client.subscription_status, expected)
 
     async def test_cancelled_registration_recovers_on_next_discovery(self):
         client = make_client()
         with self.assertRaises(asyncio.CancelledError):
             await self.poll(client, asyncio.CancelledError())
-        self.assertEqual(client.probe_status, "waiting")
-        self.assertFalse(client.probe_targets)
+        self.assertEqual(client.subscription_status, "waiting")
+        self.assertFalse(client.subscription_targets)
         await self.poll(client, blocks=[AREA])
-        self.assertEqual(client.probe_status, "accepted")
-        self.assertEqual(set(client.probe_targets), {10})
+        self.assertEqual(client.subscription_status, "accepted")
+        self.assertEqual(set(client.subscription_targets), {10})
 
     async def test_failed_registration_preserves_polling_without_retry(self):
         for reply, state in ((api.ByAlarmError(2, "register"), "rejected"),
@@ -89,7 +89,7 @@ class ProbeTests(unittest.IsolatedAsyncioTestCase):
             client = make_client()
             status = await self.poll(client, reply)
             self.assertEqual(status.areas[0].insert, "Dis")
-            self.assertEqual(client.probe_status, state)
+            self.assertEqual(client.subscription_status, state)
             client.ws_sessions += 1
             await self.poll(client)
             self.assertEqual(client._send_and_wait.await_count, 3)
@@ -97,21 +97,19 @@ class ProbeTests(unittest.IsolatedAsyncioTestCase):
     async def test_reader_handles_change_before_registration_reply_and_ack(self):
         client = make_client()
         observer = coord_mod.WebSocketObserver(client)
-        client.on_event = observer.observe
         client._reader = asyncio.StreamReader()
         writer = client._writer = Mock(drain=AsyncMock())
         reader = asyncio.create_task(client._reader_loop())
         try:
-            task = asyncio.create_task(client._probe_registration([ZONE]))
+            task = asyncio.create_task(client._register_subscription([ZONE]))
             await asyncio.sleep(0)
             for msg in (notification(True), {**OK, "msgid": "1"}, notification()):
                 client._reader.feed_data(frame(0x81, json.dumps(msg).encode()))
             await asyncio.wait_for(task, 1)
-            self.assertEqual(client.probe_status, "accepted")
+            self.assertEqual(client.subscription_status, "accepted")
             self.assertEqual(writer.write.call_count, 2)
             report = observer.report()
-            self.assertEqual(report["push_probe"]["acknowledgements"], 1)
-            self.assertEqual(report["push_probe"]["values_received"], {"SFE_State_Opened": 2})
+            self.assertEqual(report["subscription"]["acknowledgements"], 1)
             self.assertEqual(report["matched_responses"], 1)
             self.assertNotIn("private-canary", json.dumps(report))
         finally:
@@ -122,15 +120,15 @@ class ProbeTests(unittest.IsolatedAsyncioTestCase):
         client = make_client()
         await self.poll(client)
         observer = coord_mod.WebSocketObserver(client)
-        observer.observe({**notification(), "target": "other"})
-        observer.observe({**notification(), "args": [{**AREA, "idsf": 20}]})
-        observer.observe({**notification(), "args": [{**ZONE, "idsf": 21}]})
+        self.assertFalse(client.is_subscription_change({**notification(), "target": "other"}))
+        for key, field in ((20, "SFE_State_ExitTimeBuzzer"), (21, "SFE_State_Opened")):
+            item = {"idsf": key, "elements": [{"sfetype": field, "value": True}]}
+            self.assertFalse(coord_mod.parse_changes({"args": [item]}, client.subscription_targets))
         client.ws_sessions += 1
-        observer.observe(notification())
+        self.assertFalse(client.is_subscription_change(notification()))
         await client._ack_change_if_required(notification(True))
-        report = observer.report()["push_probe"]
+        report = observer.report()["subscription"]
         self.assertFalse(report["current_session"])
-        self.assertEqual(report["values_received"], {})
         self.assertEqual(report["acknowledgements"], 0)
 
 

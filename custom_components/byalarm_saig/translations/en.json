@@ -20,7 +20,7 @@
           "ParB": "Partial B",
           "ParC": "Partial C",
           "ParD": "Partial D",
-          "live_push": "Enable real-time updates"
+          "live_push": "Enable real-time updates (By-alarm Plus / SAIG2 only)"
         }
       }
     },

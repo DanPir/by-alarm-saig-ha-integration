@@ -191,7 +191,6 @@ class ByAlarmOptionsFlow(config_entries.OptionsFlowWithReload):
                 errors["base"] = "invalid_modes"
             else:
                 options = dict(entry.options)
-                options.pop("push_probe", None)  # Obsolete diagnostic selector from preview builds.
                 options[CONF_PARTIAL_MODES] = mapping
                 options[CONF_LIVE_PUSH] = user_input[CONF_LIVE_PUSH]
                 return self.async_create_entry(title="", data=options)

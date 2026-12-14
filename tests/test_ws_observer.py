@@ -14,7 +14,6 @@ class ObservationTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.client = api.ByAlarmClient(*(["private-canary"] * 7))
         self.observer = coord_mod.WebSocketObserver(self.client)
-        self.client.on_event = self.observer.observe
 
     async def feed(self, *messages):
         frames = [json.dumps(m).encode() for m in messages]
@@ -46,16 +45,17 @@ class ObservationTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("private-canary", json.dumps(output))
         report = output["websocket"]
         self.assertEqual(report["matched_responses"], 1)
-        self.assertEqual(report["correlations"], {"repeated_id": 1, "no_id": 1, "unmatched_id": 1})
-        self.assertEqual(report["recent_unmatched"][1]["markers"], ["SFE_State_Insert", "area"])
-        self.assertEqual(len(report["recent_snapshots_utc"]), 1)
+        self.assertEqual(report["stability"]["snapshots"], 1)
+        self.assertNotIn("recent_unmatched", report)
 
     async def test_timeout_and_late_reply(self):
         self.client._writer = types.SimpleNamespace(write=Mock(), drain=AsyncMock())
         with self.assertRaises(api.ByAlarmConnectionError):
             await self.client._send_and_wait("keepalive", timeout=0)
         await self.feed({"msgid": "1", "type": "response"})
-        self.assertEqual(self.observer.report()["correlations"], {"expired_id": 1})
+        self.assertFalse(self.client._pending)
+        self.assertEqual(self.observer.report()["matched_responses"], 0)
+        self.assertEqual(self.observer.report()["stability"]["request_timeouts"], 1)
         self.client._writer.write.assert_called_once()
 
     async def test_observer_failure_does_not_stop_reader(self):
@@ -63,11 +63,11 @@ class ObservationTests(unittest.IsolatedAsyncioTestCase):
         future = asyncio.get_running_loop().create_future()
         self.client._pending["2"] = future
         with self.assertLogs(api.__name__, level="WARNING") as logs:
-            await self.feed([], {"msgid": []}, {"msgid": "2"})
+            await self.feed([], {"msgid": [], "type": "event"}, {"msgid": "2"})
         self.assertNotIn("private-canary", str(logs.output))
         self.assertEqual(future.result(), {"msgid": "2"})
 
-    async def test_reconnect_drops_old_ids_but_keeps_observations(self):
+    async def test_reconnect_keeps_attachment_count(self):
         client = self.client
         client._open_ws = AsyncMock(return_value=(Mock(), Mock(drain=AsyncMock())))
         client._local_ip = Mock(return_value="127.0.0.1")
@@ -78,28 +78,10 @@ class ObservationTests(unittest.IsolatedAsyncioTestCase):
         })
         try:
             await client.connect()
-            client._completed.append("7")
-            client._timed_out.append("8")
-            self.observer.observe({"msgid": "7"})
             await client.connect()
-            self.observer.observe({"msgid": "7"})
-            self.observer.observe({"msgid": "8"})
-            rows = self.observer.report()["recent_unmatched"]
-            self.assertEqual([(r["session"], r["correlation"]) for r in rows], [
-                (1, "repeated_id"), (2, "unmatched_id"), (2, "unmatched_id"),
-            ])
+            self.assertEqual(self.observer.report()["stability"]["attachments"], 2)
         finally:
             await client.disconnect()
-
-    async def test_bounded_history_and_scan(self):
-        for _ in range(60):
-            self.observer.observe({"args": [None] * 500})
-            self.observer.snapshot_received()
-        report = self.observer.report()
-        self.assertEqual(report["unmatched_total"], 60)
-        self.assertEqual(len(report["recent_unmatched"]), 50)
-        self.assertEqual(len(report["recent_snapshots_utc"]), 10)
-        self.assertIn("scan_limit", report["recent_unmatched"][0]["markers"])
 
 
 if __name__ == "__main__":

@@ -92,10 +92,10 @@ class ByAlarmCoordinator(DataUpdateCoordinator[SystemStatus]):
         """Wait only for a relevant opening on the current live subscription."""
         client = self.client
         if not (self.ws_observer.live_enabled and self.last_update_success and client.connected
-                and client.probe_status == "accepted"
-                and client.probe_session == client.ws_sessions == self._published_session):
+                and client.subscription_status == "accepted"
+                and client.subscription_session == client.ws_sessions == self._published_session):
             return set()
-        targets = {key for key in zone_ids if "SFE_State_Opened" in client.probe_targets.get(key, ())}
+        targets = {key for key in zone_ids if "SFE_State_Opened" in client.subscription_targets.get(key, ())}
         if not targets:
             return set()
         future = asyncio.get_running_loop().create_future()
@@ -109,13 +109,12 @@ class ByAlarmCoordinator(DataUpdateCoordinator[SystemStatus]):
 
     def _handle_event(self, message: dict) -> None:
         """Run synchronously on the reader's event loop, without scheduling a refresh."""
-        self.ws_observer.observe(message)
         client = self.client
-        if (not client.connected or client.probe_status not in ("pending", "accepted")
-                or not client.is_probe_change(message)):
+        if (not client.connected or client.subscription_status not in ("pending", "accepted")
+                or not client.is_subscription_change(message)):
             return
         counts = self.ws_observer.live_counts
-        changes = parse_changes(message, client.probe_targets)
+        changes = parse_changes(message, client.subscription_targets)
         if not changes:
             counts["ignored"] += 1
             return
@@ -125,7 +124,7 @@ class ByAlarmCoordinator(DataUpdateCoordinator[SystemStatus]):
                 self._capture.clear()
                 self._capture_session = client.ws_sessions
             self._capture.update(changes)
-        if (client.probe_status != "accepted" or self._published_session != client.ws_sessions
+        if (client.subscription_status != "accepted" or self._published_session != client.ws_sessions
                 or not self.last_update_success or not self.saig2):
             counts["deferred"] += 1
             return
@@ -158,11 +157,11 @@ class ByAlarmCoordinator(DataUpdateCoordinator[SystemStatus]):
         self._capture = {}
         try:
             status = await self.client.async_get_status()
-            if (self._capture and self.client.connected and self.client.probe_status == "accepted"
+            if (self._capture and self.client.connected and self.client.subscription_status == "accepted"
                     and self._capture_session == self.client.ws_sessions):
                 # Registration may have fallen back while the reader buffered events.
                 accepted = {key: value for key, value in self._capture.items()
-                            if key[1] in self.client.probe_targets.get(key[0], ())}
+                            if key[1] in self.client.subscription_targets.get(key[0], ())}
                 if accepted:
                     self.ws_observer.live_counts["snapshot_merges"] += 1
                     return merge_changes(status, accepted)
