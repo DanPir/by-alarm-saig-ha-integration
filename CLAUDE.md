@@ -202,7 +202,7 @@ python tools/byalarm_sai_client.py --host <IP> --username <email> \
    https://github.com/DanPir/by-alarm-saig-ha-integration, PR
    https://github.com/hacs/default/pull/10954 approvata e unita da frenck
    il 2026-10-24, quindi presente nella lista default (installabile senza
-   aggiungere il repository come custom). Ultima release: v0.9.8.
+   aggiungere il repository come custom). Ultima release: v0.9.9.
    Processo seguito, utile per le prossime release: bump di versione in
    `manifest.json`, commit + push, tag `vX.Y.Z`, attendere che HACS e
    hassfest siano verdi, poi pubblicare la release su GitHub (stessa
