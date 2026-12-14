@@ -23,7 +23,7 @@ class Flow:
         return kwargs
 
 
-def load_flow():
+def load_flow_module():
     entries = SimpleNamespace(ConfigFlow=Flow, OptionsFlowWithReload=Flow)
     modules = {
         "voluptuous": SimpleNamespace(Schema=dict, Required=lambda key, default=None: (key, default), In=dict),
@@ -31,9 +31,18 @@ def load_flow():
         "homeassistant.core": SimpleNamespace(callback=lambda func: func),
         "homeassistant.const": SimpleNamespace(CONF_HOST="host", CONF_PIN="pin", CONF_USERNAME="username"),
         "homeassistant.data_entry_flow": SimpleNamespace(FlowResult=dict),
+        "homeassistant.helpers.selector": SimpleNamespace(
+            SelectSelector=lambda config: ("select", config),
+            SelectSelectorConfig=lambda **kwargs: kwargs,
+            SelectSelectorMode=SimpleNamespace(DROPDOWN="dropdown"),
+        ),
     }
     with patch.dict(sys.modules, modules):
-        return _load("config_flow").ByAlarmOptionsFlow
+        return _load("config_flow")
+
+
+def load_flow():
+    return load_flow_module().ByAlarmOptionsFlow
 
 
 class OptionsTests(unittest.IsolatedAsyncioTestCase):
