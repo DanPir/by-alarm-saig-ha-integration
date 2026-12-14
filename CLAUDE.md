@@ -162,9 +162,14 @@ hacs.json, README.md, LICENSE (MIT)
 ```
 pip install cryptography
 python tools/byalarm_sai_client.py --host <IP> --username <email> \
-  --useruid <uid> --duid <duid> --password "<device_password>" \
-  --source <source_uid> --pin <pin>
+  --useruid <uid> --duid <duid> [--profile auto|installer|user]
 ```
+
+Password del dispositivo e PIN, se non passati con `--password`/`--pin`,
+vengono chiesti a schermo; `--source` e' facoltativo (default: UUID nuovo).
+Lo script usa le stesse regole dell'integrazione: porta di attach presa
+dalla risposta `session` e profilo client esplicito o `auto` (installer,
+poi user se l'attach viene rifiutato).
 
 ## To-do list (stato a fine sessione chat)
 
