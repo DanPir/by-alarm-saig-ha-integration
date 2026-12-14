@@ -216,7 +216,8 @@ class TestTraduzioni(unittest.TestCase):
         keys = {k: set() for k, _, _ in bs.ANOMALIES.values()}
         keys.update({"zone_masked": {"zone"}, "keyboard_tamper": {"device"}, "expansion_tamper": {"device"}})
         for f in ("strings.json", "translations/en.json", "translations/it.json"):
-            d = json.load(open(os.path.join(PKG, f), encoding="utf-8"))["entity"]["binary_sensor"]
+            with open(os.path.join(PKG, f), encoding="utf-8") as file:
+                d = json.load(file)["entity"]["binary_sensor"]
             for k, ph in keys.items():
                 self.assertIn(k, d, f"{k} manca in {f}")
                 self.assertEqual(set(re.findall(r"{(\w+)}", d[k]["name"])), ph, f"{k} in {f}")

@@ -123,10 +123,10 @@ Settings -> Devices & services -> Add integration -> search for
 
 ## Features
 
-- `alarm_control_panel` entity with real-time state (updated every 30
-  seconds)
+- `alarm_control_panel` per area, with optional local WebSocket updates on compatible
+  By-alarm Plus gateways and a full status poll every 30 seconds
 - Commands: Disarm, Full Arm (Away), Home Arm (Home), Partial Arm (Night)
-  (on By-alarm Plus: Disarm, Full Arm and permitted partials A-D, experimental)
+  (on By-alarm Plus: Disarm, Full Arm and permitted partials A-D)
 - Extra attributes: open zones, tampered zones, bypassed zones, maintenance
   status
 
@@ -261,7 +261,7 @@ automatically:
   `arming`, and the attributes `stato_area` (`SFE_State_AreaStatus`:
   `Burglar`, `Technical`, `Memory`) and `tempo_di_uscita` expose the raw area
   status
-- **experimental** Disarm, Full Arm (Away) and Partial A-D per area, sent as
+- Disarm, Full Arm (Away) and Partials A-D per area, sent as
   `SFE_Cmd_Insert` with the JSON value used by the Vimar VIEW app
   (`{"mode":"Tot","special":false,"forced":false,"inhibitZones":false}`).
   The panel only offers the modes the gateway lists in
@@ -315,13 +315,82 @@ For **original SAIG** gateways, the mapping remains fixed:
 | Interno | Armed Home |
 | Parziale | Armed Night |
 
+## Real-time updates on By-alarm Plus
+
+Real-time updates are off by default, including after an upgrade. To opt in,
+go to **Settings > Devices & services > Vimar By-alarm (SAIG) > Configure**
+and select **Enable real-time updates (By-alarm Plus / SAIG2 only)**.
+This option is available even without partial modes. Saving reloads the integration. Previously saved
+choices are preserved. Original SAIG gateways use polling only.
+
+The integration requests only supported fields found during discovery.
+These include area arming and exit time, zone activity and alarm memory,
+tamper, masking and control unit faults. Delivery depends on the gateway
+and firmware. If the gateway explicitly rejects the extended request, the
+integration tries the basic area and zone fields once. A failed subscription
+does not disable polling. Push events never trigger a full discovery.
+
+A matching area event can confirm a command immediately. Otherwise the
+existing confirmation loop requests status every two seconds for up to
+ten attempts. A notification received during a full read takes precedence
+for the affected fields. Unrelated fields still come from the full read.
+
+## Connection recovery
+
+Connection recovery applies to both original SAIG and SAIG2 gateways and
+is independent of the real-time updates option.
+
+The full status poll stays at 30 seconds with or without push. The existing
+keepalive waits 25 seconds between checks and allows 10 seconds for a reply.
+A quiet sensor is not evidence that the connection has failed.
+
+After a socket failure, the integration schedules one refresh after two
+seconds unless another refresh has already restored the session. Normal
+polling continues if recovery fails. The next complete discovery on a new
+session rebuilds the configured subscriptions. A changed arming state is
+checked again before publication. Interrupted commands are never replayed.
+
+In downloaded diagnostics, `data.websocket.stability` counts successful
+attachments, reconnections, registration attempts and acceptances, keepalives,
+timeouts and recovered snapshots since setup. A recovered snapshot means
+state was read again after a failure or session change. Check
+`subscription.registration` and `subscription.current_session` separately to
+verify push registration. For delivery, compare `live_push.applied` and
+`live_push.validated_fields` before and after a state change. A successful
+registration alone does not establish that every field sends updates.
+Reloading the integration resets these counters.
+
+## By-alarm Plus arming refused (error 23)
+
+For full and partial arming, Home Assistant can show a message such as
+"The panel rejected arming (error 23). Zones active during the attempt: Study PIR."
+
+In a SAIG2 test the gateway returned error 23 with an empty result list.
+The code indicates a system block and does not identify its cause. The
+message therefore describes **observed activity**, not confirmed blockers.
+A zone may be active even when the requested partial mode allows it.
+
+The integration checks the latest local state when sending the command and
+again when it is rejected. This includes a PIR that cleared before the reply
+or became active while the request was pending. Only named, non-excluded
+zones assigned to the requested area are shown, once per name. Without
+usable area membership or activity, the message stays generic. Polling alone
+can miss short events, as can activity entirely between the two observations.
+
+If neither observation shows activity and live zone push is available,
+the panel clears its pending state immediately and waits up to one second
+for the first relevant opening before displaying the error. A field test
+showed a push arriving 352 ms after the rejection. Late activity is labelled
+separately because it may have started after the attempt.
+
+This adds no extra gateway requests, retries or changes to arming behavior.
+WebSocket diagnostics do not retain command replies or zone names.
+
 ## Known limitations
 
-- On By-alarm Plus, arming and disarming from Home Assistant are
-  experimental (the format comes from the Vimar VIEW app, tested so far
-  on a limited number of systems). Partial A has been tested on hardware.
-  Partials B-D have only been tested offline. Immediate activation,
-  forced arming and zone exclusion are not supported yet
+- On By-alarm Plus, Full Arm, Partial A and Disarm have been tested on
+  hardware. Partials B-D have only been tested offline. Immediate activation,
+  forced arming and zone exclusion are not supported yet.
 - The device password saved by VIEW Pro was stable in testing, but the
   gateway could theoretically regenerate it: if that happens, it would need
   to be updated in the integration's configuration

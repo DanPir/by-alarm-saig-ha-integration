@@ -17,7 +17,9 @@ import socket
 import ssl
 import string
 import struct
+from collections import Counter
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from typing import Any, Callable, Optional
 
 from cryptography.hazmat.primitives.asymmetric import padding
@@ -152,6 +154,7 @@ class SystemStatus:
     zones: list = field(default_factory=list)
     saig2: bool = False  # By-alarm Plus: i campi generali qui sopra non esistono, vedi anomalies/devices
     anomalies: dict = field(default_factory=dict)  # SFE_State_* di SS_SaiPlant_ControlUnitAnomalies -> valore
+    anomalies_idsf: int | None = None
     devices: list = field(default_factory=list)
     lines: list = field(default_factory=list)  # linee di attivazione (By-alarm Plus)
 
@@ -196,17 +199,49 @@ def _make_ssl_context() -> ssl.SSLContext:
     return ctx
 
 
+MAX_WS_MESSAGE_BYTES = 16 * 1024 * 1024
+BASE_SUBSCRIPTION_FIELDS = {
+    "SS_Area_Saig2": ("SFE_State_Insert", "SFE_State_AreaStatus", "SFE_State_ExitTimeBuzzer"),
+    "SS_Zone": ("SFE_State_Opened",),
+}
+
+
+ZONE_FLAGS = {
+    "SFE_State_Opened": "opened", "SFE_State_Tamper": "tamper",
+    "SFE_State_Mask": "mask", "SFE_State_Excluded": "excluded", "SFE_State_Timed": "timed",
+}
+ANOMALY_FIELDS = tuple("SFE_State_" + name for name in (
+    "DeviceTamper", "ControlUnitNoLink", "MainsACAbsent", "LowBattery",
+    "BatteryDisconnected", "BatteryShortCircuit", "BatteryInefficiency",
+    "PSTNNoLine", "GSMNoLine", "GSMJamming", "SomeDeviceBatteryLow",
+))
+SUBSCRIPTION_FIELDS = {
+    "SS_Area_Saig2": (*BASE_SUBSCRIPTION_FIELDS["SS_Area_Saig2"], "SFE_State_ZoneAlarm"),
+    "SS_Zone": (*ZONE_FLAGS, "SFE_State_AlarmInfo"),
+    "SS_SaiPlant_ControlUnitAnomalies": ANOMALY_FIELDS,
+    "SS_SaiPlant_Keyboard": ("SFE_State_DeviceTamper",),
+    "SS_SaiPlant_Expansion": ("SFE_State_DeviceTamper",),
+}
+
+
+class _FrameError(ByAlarmConnectionError):
+    """Malformed or oversized WebSocket message."""
+
+
 def _build_ws_frame(text: str) -> bytes:
-    payload = text.encode("utf-8")
+    return _masked_frame(1, text.encode("utf-8"))
+
+
+def _masked_frame(opcode: int, payload: bytes) -> bytes:
     mask = os.urandom(4)
     masked = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
     n = len(payload)
     if n <= 125:
-        header = struct.pack("!BB", 0x81, 0x80 | n)
+        header = struct.pack("!BB", 0x80 | opcode, 0x80 | n)
     elif n <= 65535:
-        header = struct.pack("!BBH", 0x81, 0x80 | 126, n)
+        header = struct.pack("!BBH", 0x80 | opcode, 0x80 | 126, n)
     else:
-        header = struct.pack("!BBQ", 0x81, 0x80 | 127, n)
+        header = struct.pack("!BBQ", 0x80 | opcode, 0x80 | 127, n)
     return header + mask + masked
 
 
@@ -224,6 +259,7 @@ class ByAlarmClient:
         pin: str,
         port: int = 20615,
         on_event: Optional[Callable[[dict], None]] = None,
+        push_enabled: bool = False,
     ) -> None:
         self.host = host
         self.port = port
@@ -234,6 +270,12 @@ class ByAlarmClient:
         self.source_uid = source_uid
         self.pin = pin
         self.on_event = on_event
+        self.on_disconnect: Callable[[], None] | None = None
+        self._connect_lock = asyncio.Lock()
+        self._stopped = False
+        self.last_disconnect: dict | None = None
+        self.last_connected_utc: str | None = None
+        self.last_keepalive_utc: str | None = None
 
         self._reader: Optional[asyncio.StreamReader] = None
         self._writer: Optional[asyncio.StreamWriter] = None
@@ -243,6 +285,18 @@ class ByAlarmClient:
 
         self._msgid_counter = 0
         self._pending: dict[str, asyncio.Future] = {}
+        self.ws_sessions = 0
+        self.matched_responses = 0
+        self.ws_counts: Counter[str] = Counter()
+        # Only runtime clients opt in. Validation and reauthentication never subscribe.
+        self.push_enabled = push_enabled
+        self.subscription_status = "waiting" if push_enabled else "disabled"
+        self.subscription_session: int | None = None
+        self.subscription_error: int | None = None
+        self.subscription_targets: dict[int, list[str]] = {}
+        self.subscription_fallback = False
+        self.extended_error: int | None = None
+        self.subscription_acks = 0
 
         self._reader_task: Optional[asyncio.Task] = None
         self._keepalive_task: Optional[asyncio.Task] = None
@@ -268,26 +322,48 @@ class ByAlarmClient:
         if b"101" not in response.split(b"\r\n", 1)[0]:
             raise ByAlarmConnectionError(f"upgrade WebSocket fallito: {response!r}")
 
-    @staticmethod
-    async def _ws_recv(reader: asyncio.StreamReader) -> Optional[bytes]:
-        first2 = await reader.readexactly(2)
-        b0, b1 = first2[0], first2[1]
-        opcode = b0 & 0x0F
-        masked = (b1 & 0x80) != 0
-        length = b1 & 0x7F
-        if length == 126:
-            length = struct.unpack("!H", await reader.readexactly(2))[0]
-        elif length == 127:
-            length = struct.unpack("!Q", await reader.readexactly(8))[0]
-        mask_key = await reader.readexactly(4) if masked else None
-        payload = await reader.readexactly(length) if length else b""
-        if masked and mask_key:
-            payload = bytes(b ^ mask_key[i % 4] for i, b in enumerate(payload))
-        if opcode == 0x8:
-            raise ByAlarmConnectionError(f"frame di chiusura ricevuto: {payload!r}")
-        if opcode == 0x9:
-            return None
-        return payload
+    async def _ws_recv(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> bytes:
+        """Return one complete message, handling controls between fragments."""
+        fragments = None
+        # The temporary session socket is outside the persistent reader's metrics.
+        counts = self.ws_counts if reader is self._reader else Counter()
+        while True:
+            b0, b1 = await reader.readexactly(2)
+            final, opcode = bool(b0 & 0x80), b0 & 0x0F
+            length = b1 & 0x7F
+            if b0 & 0x70 or opcode not in (0, 1, 2, 8, 9, 10):
+                raise _FrameError("Unexpected WebSocket header")
+            if opcode >= 8 and (not final or length > 125 or (opcode == 8 and length == 1)):
+                raise _FrameError("Invalid WebSocket control frame")
+            if opcode < 8 and (opcode == 0) != (fragments is not None):
+                raise _FrameError("Invalid WebSocket fragment sequence")
+            if length == 126:
+                length = struct.unpack("!H", await reader.readexactly(2))[0]
+            elif length == 127:
+                length = struct.unpack("!Q", await reader.readexactly(8))[0]
+            if opcode < 8 and length + (len(fragments) if fragments is not None else 0) > MAX_WS_MESSAGE_BYTES:
+                raise _FrameError("WebSocket message too large")
+            mask = await reader.readexactly(4) if b1 & 0x80 else None
+            payload = await reader.readexactly(length)
+            if mask:
+                payload = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+            counts["frames"] += 1
+            if opcode >= 8:
+                counts[{8: "close", 9: "ping", 10: "pong"}[opcode]] += 1
+                if opcode != 10:
+                    writer.write(_masked_frame(10 if opcode == 9 else 8, payload))
+                    await asyncio.wait_for(writer.drain(), timeout=REQUEST_TIMEOUT)
+                if opcode == 8:
+                    raise ByAlarmConnectionError("WebSocket closed by peer")
+                continue
+            if fragments is None:
+                if final:
+                    return payload
+                fragments = bytearray()
+            fragments.extend(payload)
+            if final:
+                counts["fragmented_messages"] += 1
+                return bytes(fragments)
 
     async def _open_ws(self):
         """Apre TLS + handshake WebSocket; ogni errore di rete diventa ByAlarmConnectionError."""
@@ -339,54 +415,108 @@ class ByAlarmClient:
         }
 
     async def _send_and_wait(self, function: str, args=None, params=None, timeout: float = REQUEST_TIMEOUT) -> dict:
-        if not self._writer:
+        if not self._writer or self._closing:
             raise ByAlarmConnectionError("non connesso")
         msg = self._base_msg(function, args, params)
         msgid = msg["msgid"]
         fut: asyncio.Future = asyncio.get_event_loop().create_future()
         self._pending[msgid] = fut
 
+        writer = self._writer
         try:
-            self._writer.write(_build_ws_frame(json.dumps(msg)))
-            await self._writer.drain()
-        except OSError as err:
-            self._pending.pop(msgid, None)
-            self.connected = False
-            raise ByAlarmConnectionError(f"invio di '{function}' fallito: {err!r}") from err
-
-        try:
-            resp = await asyncio.wait_for(fut, timeout=timeout)
-        except asyncio.TimeoutError as err:
-            self._pending.pop(msgid, None)
+            async with asyncio.timeout(timeout):
+                writer.write(_build_ws_frame(json.dumps(msg)))
+                await writer.drain()
+                resp = await fut
+        except TimeoutError as err:
+            self.ws_counts["request_timeouts"] += 1
+            if writer is self._writer and function == "sfdiscovery":
+                self._drop_session("discovery_timeout")
             raise ByAlarmConnectionError(f"nessuna risposta a '{function}' entro {timeout}s") from err
+        except OSError as err:
+            if writer is self._writer:
+                self._drop_session("write_error")
+            raise ByAlarmConnectionError(f"invio di '{function}' fallito: {err!r}") from err
+        finally:
+            # IDs restart on attach. Never remove another session's future.
+            if self._pending.get(msgid) is fut:
+                del self._pending[msgid]
+            if not fut.done():
+                fut.cancel()
+            elif not fut.cancelled():
+                fut.exception()  # A disconnect can fail the future while drain is pending.
 
         if resp.get("error", 0) != 0:
+            if type(resp["error"]) is not int:
+                raise ByAlarmConnectionError("Unexpected gateway error format")
             raise ByAlarmError(resp["error"], function)
         return resp
 
     async def _reader_loop(self):
         try:
             while not self._closing:
-                payload = await self._ws_recv(self._reader)
-                if payload is None:
-                    continue
+                payload = await self._ws_recv(self._reader, self._writer)
+                self.ws_counts["messages"] += 1
                 try:
-                    obj = json.loads(payload.decode(errors="replace"))
-                except json.JSONDecodeError:
+                    obj = json.loads(payload.decode("utf-8"))
+                except (ValueError, RecursionError):
+                    self.ws_counts["json_errors"] += 1
+                    continue
+                if not isinstance(obj, dict):
+                    self.ws_counts["non_object"] += 1
                     continue
                 msgid = obj.get("msgid")
-                fut = self._pending.pop(msgid, None)
+                if type(msgid) is int:
+                    msgid = str(msgid)
+                elif not isinstance(msgid, str):
+                    msgid = None
+                kind = obj.get("type")
+                # Original SAIG replies may use an unfamiliar type or omit it.
+                # Gateway-initiated messages can reuse an outstanding request ID.
+                reply = kind not in ("request", "event", "notification")
+                if kind not in ("response", "error", "request", "event", "notification"):
+                    self.ws_counts["unclassified"] += 1
+                if not reply and msgid in self._pending:
+                    self.ws_counts["id_collisions"] += 1
+                fut = self._pending.pop(msgid, None) if reply else None
                 if fut and not fut.done():
+                    self.matched_responses += 1
                     fut.set_result(obj)
-                elif self.on_event:
-                    self.on_event(obj)
-        except (asyncio.IncompleteReadError, ConnectionError, OSError) as err:
+                elif not reply and self.on_event:
+                    try:
+                        self.on_event(obj)
+                    except Exception:
+                        _LOGGER.warning("WebSocket event callback failed")
+                if kind == "request" and obj.get("function") == "changestatus":
+                    await self._ack_change_if_required(obj)
+        except (asyncio.IncompleteReadError, OSError, ByAlarmConnectionError) as err:
+            if isinstance(err, _FrameError):
+                self.ws_counts["frame_errors"] += 1
             _LOGGER.debug("Connessione al gateway By-alarm interrotta: %s", err)
-            self.connected = False
-            for fut in self._pending.values():
-                if not fut.done():
-                    fut.set_exception(ByAlarmConnectionError("connessione interrotta"))
-            self._pending.clear()
+            self._drop_session("frame_error" if isinstance(err, _FrameError) else "reader_closed")
+        except Exception:
+            _LOGGER.warning("Unexpected WebSocket reader failure")
+            self._drop_session("reader_error")
+
+    def _drop_session(self, reason: str | None = None) -> None:
+        """Invalidate the socket and wake all callers exactly once. Never replay actions."""
+        lost = self.connected and reason is not None
+        self.connected = False
+        self._closing = True
+        for task in (self._reader_task, self._keepalive_task):
+            if task and task is not asyncio.current_task() and not task.done():
+                task.cancel()
+        for future in self._pending.values():
+            if not future.done():
+                future.set_exception(ByAlarmConnectionError("connessione interrotta"))
+        self._pending.clear()
+        if self._writer:
+            self._writer.close()
+        if lost:
+            self.ws_counts["disconnects"] += 1
+            self.last_disconnect = {"reason": reason, "utc": datetime.now(timezone.utc).isoformat()}
+            if self.on_disconnect:
+                self.on_disconnect()
 
     async def _keepalive_loop(self):
         try:
@@ -395,9 +525,12 @@ class ByAlarmClient:
                 if self._closing:
                     return
                 await self._send_and_wait("keepalive", timeout=10)
+                self.ws_counts["keepalives"] += 1
+                self.last_keepalive_utc = datetime.now(timezone.utc).isoformat()
         except Exception as err:  # noqa: BLE001 - qualunque errore chiude la sessione
             _LOGGER.debug("Keepalive fallito, connessione considerata interrotta: %s", err)
-            self.connected = False
+            self.ws_counts["keepalive_failures"] += 1
+            self._drop_session("keepalive_failed")
 
     # -- cifratura PIN SAI -----------------------------------------------------
 
@@ -411,6 +544,11 @@ class ByAlarmClient:
     # -- ciclo di vita -----------------------------------------------------------
 
     async def connect(self) -> None:
+        async with self._connect_lock:
+            self._stopped = False
+            await self._connect()
+
+    async def _connect(self) -> None:
         """Apre la connessione: session (temporanea) -> attach (definitiva).
 
         Errori di rete -> ByAlarmConnectionError, credenziali rifiutate ->
@@ -418,7 +556,7 @@ class ByAlarmClient:
         finora vengono chiusi, cosi' un retry non lascia risorse appese.
         """
         # chiude eventuali resti di una sessione precedente caduta
-        await self.disconnect()
+        await self._cleanup()
 
         # passo 1: "session", su una connessione temporanea, come fa il client ufficiale
         reader1, writer1 = await self._open_ws()
@@ -435,11 +573,11 @@ class ByAlarmClient:
             }
             try:
                 writer1.write(_build_ws_frame(json.dumps(session_msg)))
-                await writer1.drain()
+                await asyncio.wait_for(writer1.drain(), timeout=CONNECT_TIMEOUT)
             except OSError as err:
                 raise ByAlarmConnectionError(f"invio di 'session' fallito: {err!r}") from err
             try:
-                await asyncio.wait_for(self._ws_recv(reader1), timeout=10)
+                await asyncio.wait_for(self._ws_recv(reader1, writer1), timeout=10)
             except Exception:  # noqa: BLE001 - risposta ignorata, serve solo a completare la fase
                 pass
         finally:
@@ -449,6 +587,14 @@ class ByAlarmClient:
         self._reader, self._writer = await self._open_ws()
         self._closing = False
         self._msgid_counter = 0
+        self.ws_sessions += 1
+        if self.push_enabled:
+            self.subscription_status = "waiting"
+            self.subscription_session = None
+            self.subscription_fallback = False
+            self.extended_error = None
+            self.subscription_targets.clear()
+            self.subscription_error = None
         try:
             self._reader_task = asyncio.create_task(self._reader_loop())
 
@@ -472,34 +618,45 @@ class ByAlarmClient:
             except ByAlarmError as err:
                 raise ByAlarmAuthError(f"Attach rifiutato dal gateway (errore {err.code})") from err
 
-            result = resp["result"][0]
-            self._session_token = result["token"]
-            self._public_key_pem = result["secureinfo"]["publickey"]
+            if self._closing:
+                raise ByAlarmConnectionError("Connection closed during attach")
+            try:
+                result = resp["result"][0]
+                self._session_token = result["token"]
+                self._public_key_pem = result["secureinfo"]["publickey"]
+            except (KeyError, IndexError, TypeError) as err:
+                raise ByAlarmConnectionError("Malformed attach response") from err
             self._sai_counter = 0
             self.connected = True
+            self.ws_counts["attachments"] += 1
+            self.last_connected_utc = datetime.now(timezone.utc).isoformat()
 
             self._keepalive_task = asyncio.create_task(self._keepalive_loop())
         except BaseException:
-            await self.disconnect()
+            await self._cleanup()
             raise
 
+    async def _cleanup(self) -> None:
+        self._drop_session()
+        tasks = [task for task in (self._reader_task, self._keepalive_task) if task]
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        self._reader_task = self._keepalive_task = None
+        self._writer = self._reader = None
+
     async def disconnect(self) -> None:
-        self._closing = True
-        self.connected = False
-        for task in (self._reader_task, self._keepalive_task):
-            if task and not task.done():
-                task.cancel()
-        if self._writer:
-            try:
-                self._writer.close()
-            except Exception:  # noqa: BLE001
-                pass
-        self._writer = None
-        self._reader = None
+        self._stopped = True
+        async with self._connect_lock:
+            await self._cleanup()
 
     async def ensure_connected(self) -> None:
-        if not self.connected:
-            await self.connect()
+        async with self._connect_lock:
+            if self._stopped:
+                raise ByAlarmConnectionError("Client stopped")
+            if not self.connected:
+                self.ws_counts["reconnect_attempts"] += 1
+                await self._connect()
+                self.ws_counts["reconnections"] += 1
 
     @staticmethod
     def _local_ip() -> str:
@@ -516,10 +673,18 @@ class ByAlarmClient:
 
     async def async_get_status(self) -> SystemStatus:
         await self.ensure_connected()
+        session = self.ws_sessions
+
+        def check_session():
+            if not self.connected or self.ws_sessions != session:
+                raise ByAlarmConnectionError("Session changed during discovery")
+
         await self._send_and_wait("sfdiscovery", args=[{"sfcategory": "ConfGateway"}])
         await asyncio.sleep(0.3)
+        check_session()
         await self._send_and_wait("sfdiscovery", args=[{"sfcategory": "InfoGateway"}])
         await asyncio.sleep(0.3)
+        check_session()
 
         code = self._sai_accesscode()
         resp = await self._send_and_wait(
@@ -527,7 +692,104 @@ class ByAlarmClient:
             args=[{"sfcategory": "Sai"}],
             params=[{"accesscode": code, "idambient": [], "withvalues": True}],
         )
-        return self._parse_sai_discovery(resp["result"])
+        check_session()
+        status = self._parse_sai_discovery(resp["result"])
+        if not status.saig2 and self.subscription_status == "waiting":
+            self.subscription_status = "unsupported"
+        if status.saig2 and self.subscription_status == "waiting":
+            await self._register_subscription(resp["result"])
+            check_session()
+        return status
+
+    async def _register_subscription(self, blocks: list) -> None:
+        """Retry the proven subset only after an explicit extended registration rejection."""
+        baseline: dict[int, list[str]] = {}
+        self.subscription_session = self.ws_sessions
+        for block in blocks:
+            kind, key = block.get("sstype"), block.get("idsf")
+            if type(key) is not int or kind not in SUBSCRIPTION_FIELDS:
+                continue
+            fields = [name for name in SUBSCRIPTION_FIELDS[kind]
+                      if any(e.get("sfetype") == name for e in block.get("elements", []))]
+            if fields:
+                self.subscription_targets[key] = fields
+                basic = [name for name in fields if name in BASE_SUBSCRIPTION_FIELDS.get(kind, ())]
+                if basic:
+                    baseline[key] = basic
+        if not self.subscription_targets:
+            self.subscription_status = "no_targets"
+            return
+        await self._register_targets()
+        if self.subscription_status == "rejected" and self.connected and baseline and baseline != self.subscription_targets:
+            self.subscription_fallback = True
+            self.extended_error = self.subscription_error
+            self.subscription_error = None
+            self.subscription_targets = baseline
+            await self._register_targets()
+
+    async def _register_targets(self) -> None:
+        session = self.ws_sessions
+        self.ws_counts["registration_attempts"] += 1
+        self.subscription_status = "pending"
+        args = [{"idsf": key, "sfetype": fields} for key, fields in self.subscription_targets.items()]
+        try:
+            reply = await self._send_and_wait("register", args=args, timeout=5)
+        except asyncio.CancelledError:
+            if session == self.ws_sessions:
+                self.subscription_status = "waiting"
+                self.subscription_session = None
+                self.subscription_targets.clear()
+            raise
+        except ByAlarmError as err:
+            if session != self.ws_sessions:
+                raise ByAlarmConnectionError("Session changed during registration") from err
+            self.subscription_status = "rejected"
+            self.subscription_error = err.code if type(err.code) is int else None
+        except ByAlarmConnectionError:
+            if session != self.ws_sessions:
+                raise
+            self.subscription_status = "no_reply"
+            if not self.connected:
+                raise
+        else:
+            if session != self.ws_sessions:
+                raise ByAlarmConnectionError("Session changed during registration")
+            accepted = (
+                reply.get("type") == "response" and reply.get("function") == "register"
+                and type(reply.get("error")) is int and reply["error"] == 0
+            )
+            self.subscription_status = "accepted" if accepted else "unexpected_reply"
+            if accepted:
+                self.ws_counts["registrations"] += 1
+
+    def is_subscription_change(self, message: dict) -> bool:
+        """Check session and direction before processing a notification."""
+        return (
+            self.subscription_session == self.ws_sessions
+            and self.subscription_status in ("pending", "accepted", "no_reply", "unexpected_reply")
+            and message.get("type") == "request"
+            and message.get("function") == "changestatus"
+            and message.get("source") == self.duid
+            and message.get("target") == self.source_uid
+        )
+
+    async def _ack_change_if_required(self, message: dict) -> None:
+        if not self.is_subscription_change(message):
+            return
+        params = message.get("params")
+        key = message.get("msgid")
+        if not (isinstance(params, list) and len(params) == 1 and isinstance(params[0], dict)
+                and params[0].get("requiredresp") is True and type(key) in (str, int)
+                and self._writer and self._session_token):
+            return
+        response = {
+            "type": "response", "function": "changestatus", "msgid": key,
+            "source": self.source_uid, "target": self.duid, "token": self._session_token,
+            "error": 0, "result": [],
+        }
+        self._writer.write(_build_ws_frame(json.dumps(response)))
+        await asyncio.wait_for(self._writer.drain(), timeout=REQUEST_TIMEOUT)
+        self.subscription_acks += 1
 
     def _parse_sai_discovery(self, blocks: list) -> SystemStatus:
         def get_elem(elements, sfetype):
@@ -554,6 +816,7 @@ class ByAlarmClient:
 
             elif sstype == "SS_SaiPlant_ControlUnitAnomalies":
                 status.saig2 = True
+                status.anomalies_idsf = block.get('idsf')
                 status.anomalies = {e.get("sfetype"): e.get("value") for e in elements
                                     if str(e.get("sfetype", "")).startswith("SFE_State_")}
 

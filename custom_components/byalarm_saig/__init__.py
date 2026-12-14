@@ -17,12 +17,15 @@ from .const import (
     CONF_AREA_IDSF,
     CONF_DEVICE_PASSWORD,
     CONF_DUID,
+    CONF_LIVE_PUSH,
+    DEFAULT_LIVE_PUSH,
     CONF_SOURCE_UID,
     CONF_USERUID,
     DEFAULT_PORT,
     DOMAIN,
 )
 from .coordinator import ByAlarmCoordinator
+from .ws_observer import WebSocketObserver
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -122,9 +125,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         device_password=data[CONF_DEVICE_PASSWORD],
         source_uid=data[CONF_SOURCE_UID],
         pin=data[CONF_PIN],
+        push_enabled=entry.options.get(CONF_LIVE_PUSH, DEFAULT_LIVE_PUSH),
         port=DEFAULT_PORT,
     )
 
+    observer = WebSocketObserver(client)
     try:
         await client.connect()
     except ByAlarmAuthError as err:
@@ -136,12 +141,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # refresh -> ConfigEntryNotReady) va chiuso, altrimenti socket e task
     # restano vivi e ogni retry ne accumula un altro set.
     try:
-        coordinator = ByAlarmCoordinator(hass, entry, client, data[CONF_AREA_IDSF])
+        coordinator = ByAlarmCoordinator(hass, entry, client, data[CONF_AREA_IDSF], observer)
         await coordinator.async_config_entry_first_refresh()
 
         hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
 
         await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+        client.on_disconnect = coordinator.schedule_recovery
+        if not client.connected:
+            coordinator.schedule_recovery()
     except BaseException:
         hass.data.get(DOMAIN, {}).pop(entry.entry_id, None)
         await client.disconnect()
@@ -155,5 +163,5 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unload_ok:
         coordinator: ByAlarmCoordinator = hass.data[DOMAIN].pop(entry.entry_id)
-        await coordinator.client.disconnect()
+        await coordinator.async_stop_gateway()
     return unload_ok

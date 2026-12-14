@@ -1,0 +1,268 @@
+"""Offline checks for live SAIG2 notifications."""
+import asyncio
+from types import SimpleNamespace
+import unittest
+from unittest.mock import AsyncMock, Mock, patch
+
+from test_panels import api, area, const, coord_mod, status, zone
+from test_subscription import AREA, ZONE, OK, make_client, notification
+
+
+def snapshot(name="Window"):
+    return status([area(10, "House", "Dis", "[1]"), zone(20, 1, name)])
+
+
+def event(key=20, **fields):
+    msg = notification()
+    msg["args"] = [{"idsf": key, "elements": [
+        {"sfetype": "SFE_State_" + name, "value": value} for name, value in fields.items()
+    ]}]
+    return msg
+
+
+class LiveTests(unittest.IsolatedAsyncioTestCase):
+    def setup_live(self, enabled=True):
+        client = self.client = make_client(enabled)
+        client.subscription_session = 1
+        client.subscription_status = "accepted"
+        client.subscription_targets = {10: list(api.SUBSCRIPTION_FIELDS["SS_Area_Saig2"]), 20: ["SFE_State_Opened"]}
+        observer = coord_mod.WebSocketObserver(client)
+        entry = SimpleNamespace(options={const.CONF_LIVE_PUSH: enabled})
+        co = self.co = coord_mod.ByAlarmCoordinator(object(), entry, client, 10, observer)
+        co.data = snapshot()
+        co._published_session = 1
+        co.last_update_success = True
+        co.async_update_listeners = Mock()
+        co.async_refresh = AsyncMock()
+
+    def setUp(self):
+        self.setup_live()
+
+    def extended_blocks(self):
+        def block(kind, key, **values):
+            return {"sstype": kind, **event(key, **values)["args"][0]}
+        return [
+            area(10, "House", "Tot", "[1]"),
+            block("SS_Zone", 20, Opened="False", Mask="False", Tamper="False", Timed="False",
+                  Excluded="False", AlarmInfo="Idle", ZoneId="1"),
+            block("SS_SaiPlant_ControlUnitAnomalies", 30, DeviceTamper="Idle",
+                  MainsACAbsent="Idle", LowBattery="Idle", Unknown="Idle"),
+            block("SS_SaiPlant_Keyboard", 40, DeviceTamper="Idle"),
+            block("SS_SaiPlant_Expansion", 50, DeviceTamper="Idle"),
+        ]
+
+    async def register_extended(self, *replies):
+        blocks = self.extended_blocks()
+        self.client.subscription_targets.clear()
+        self.client._send_and_wait = AsyncMock(side_effect=replies or [OK])
+        await self.client._register_subscription(blocks)
+        self.co.data = status(blocks)
+
+    async def test_extended_device_isolation(self):
+        await self.register_extended()
+        old = self.co.data
+        self.assertNotIn("SFE_State_Unknown", self.client.subscription_targets[30])
+        self.client.on_event(event(30, MainsACAbsent="Alarm", LowBattery="Alarm"))
+        self.client.on_event(event(40, DeviceTamper="Alarm"))
+        self.assertEqual(self.co.data.devices[0].tamper, "Alarm")
+        self.assertEqual(self.co.data.devices[1].tamper, "Idle")
+        self.assertEqual(self.co.data.anomalies["SFE_State_DeviceTamper"], "Idle")
+        self.assertEqual(self.co.data.anomalies["SFE_State_LowBattery"], "Alarm")
+        self.assertEqual(old.anomalies["SFE_State_LowBattery"], "Idle")
+        self.assertEqual(old.devices[0].tamper, "Idle")
+        self.client.on_event(event(30, MainsACAbsent="Idle"))
+        self.assertEqual(self.co.data.anomalies["SFE_State_MainsACAbsent"], "Idle")
+
+    async def test_extended_zone_and_history(self):
+        await self.register_extended()
+        self.client.on_event(event(20, Mask=True, Tamper="True", Timed=True, Excluded=True, AlarmInfo="Memory"))
+        z = self.co.data.zones[0]
+        self.assertTrue(z.mask and z.tamper and z.timed and z.excluded)
+        self.assertTrue(self.co.data.area_alarm_memory)
+        self.client.on_event(event(10, ZoneAlarm="[1]"))
+        self.assertTrue(self.co.data.area_alarm)
+        self.client.on_event(event(10, ZoneAlarm=[]))
+        self.client.on_event(event(20, AlarmInfo="Idle"))
+        self.assertFalse(self.co.data.area_alarm or self.co.data.area_alarm_memory)
+
+    async def test_bad_values_do_not_clear_state(self):
+        await self.register_extended()
+        self.client.on_event(event(10, ZoneAlarm=[1]))
+        old = self.co.data
+        for bad in ("not-json", [True], [-1], ["1"], None):
+            self.client.on_event(event(10, ZoneAlarm=bad))
+        self.client.on_event(event(30, LowBattery="unexpected"))
+        self.client.on_event(event(20, Mask=1, AlarmInfo=False))
+        self.assertIs(self.co.data, old)
+        report = self.co.ws_observer.report()
+        self.assertEqual(report["live_push"]["validated_fields"], {"SFE_State_ZoneAlarm": 1})
+
+    async def test_extended_subscription_includes_all_supported_blocks(self):
+        await self.register_extended()
+        self.assertEqual(set(self.client.subscription_targets), {10, 20, 30, 40, 50})
+
+    async def test_fallback_once(self):
+        for reply, expected in ((OK, "accepted"), (api.ByAlarmError(3, "register"), "rejected")):
+            await self.register_extended(api.ByAlarmError(2, "register"), reply)
+            self.assertEqual(self.client._send_and_wait.await_count, 2)
+            self.assertEqual(self.client.subscription_status, expected)
+            self.assertEqual(self.client.subscription_targets[20], ["SFE_State_Opened"])
+            self.assertEqual(set(self.client.subscription_targets), {10, 20})
+            report = self.co.ws_observer.report()["subscription"]
+            self.assertTrue(report["fallback_to_basic"])
+            self.assertEqual(report["extended_error_code"], 2)
+
+    async def test_fallback_filters_buffered_fields(self):
+        async def register(*args, **kwargs):
+            if not self.client.subscription_fallback:
+                self.client.on_event(event(20, Tamper=True, Opened=True))
+                raise api.ByAlarmError(2, "register")
+            return OK
+
+        async def read():
+            self.client.subscription_targets.clear()
+            await self.client._register_subscription(self.extended_blocks())
+            return status(self.extended_blocks())
+
+        self.client._send_and_wait = register
+        self.client.async_get_status = read
+        result = await self.co._async_update_data()
+        self.assertTrue(result.zones[0].opened)
+        self.assertFalse(result.zones[0].tamper)
+
+    async def test_late_zone_after_rejection(self):
+        from test_panels import acp, Entry, HomeAssistantError
+        panel = acp.ByAlarmPanel(self.co, Entry(), 10, "House", False)
+
+        async def reject():
+            raise api.ByAlarmError(23, "doaction")
+
+        task = asyncio.create_task(panel._run_command("Tot", reject()))
+        await asyncio.sleep(0)
+        self.assertIsNone(panel._pending)
+        self.client.on_event(event(Opened=False))
+        await asyncio.sleep(.352)
+        self.assertFalse(task.done())
+        self.client.on_event(event(Opened=True))
+        with self.assertRaises(HomeAssistantError) as caught:
+            await task
+        self.assertEqual(caught.exception.translation_key, "arm_rejected_late_zones")
+        self.assertEqual(caught.exception.translation_placeholders, {"zones": "Window"})
+        self.assertFalse(self.co._zone_waiters)
+        self.co.async_refresh.assert_not_called()
+
+    async def test_zone_wait_timeout_and_unsubscribed(self):
+        with patch.object(asyncio, "wait_for", side_effect=TimeoutError) as wait:
+            self.assertFalse(await self.co.async_wait_for_zone_open({99}))
+            wait.assert_not_called()
+            self.assertFalse(await self.co.async_wait_for_zone_open({20}))
+            self.assertEqual(wait.call_args.kwargs["timeout"], 1.0)
+        self.assertFalse(self.co._zone_waiters)
+
+    async def test_zone_wait_cancelled(self):
+        task = asyncio.create_task(self.co.async_wait_for_zone_open({20}))
+        await asyncio.sleep(0)
+        task.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+        self.assertFalse(self.co._zone_waiters)
+
+    async def test_batch_and_duplicates(self):
+        old = self.co.data
+        msg = event(10, Insert="ParA", ExitTimeBuzzer="True", AreaStatus="[Burglar,Memory]")
+        msg["args"] += event(Opened=True)["args"]
+        for _ in range(10):
+            self.client.on_event(msg)
+        new = self.co.data
+        self.assertTrue(new.area_alarm and new.area_alarm_memory and new.areas[0].exit_time)
+        self.assertEqual(new.areas[0].insert, "ParA")
+        self.assertTrue(new.zones[0].opened)
+        self.assertFalse(old.zones[0].opened or old.areas[0].armed)
+        self.co.async_update_listeners.assert_called_once()
+        self.co.async_refresh.assert_not_called()
+        self.assertEqual(self.co.ws_observer.report()["live_push"]["duplicates"], 9)
+
+    async def test_inflight_read(self):
+        async def read():
+            self.client.on_event(event(Opened=True))
+            self.client.on_event(event(10, Insert="ParA"))
+            await asyncio.sleep(.002)
+            return snapshot("Renamed")
+        self.client.async_get_status = read
+        result = await self.co._async_update_data()
+        self.assertTrue(result.zones[0].opened)
+        self.assertEqual(result.zones[0].name, "Renamed")
+        self.assertEqual(result.areas[0].insert, "ParA")
+        self.client.async_get_status = AsyncMock(return_value=snapshot())
+        self.assertFalse((await self.co._async_update_data()).zones[0].opened)
+
+    async def test_registration_race(self):
+        for outcome in ("rejected", "accepted"):
+            self.co.data = None
+            async def read():
+                self.client.subscription_status = "pending"
+                self.client.on_event(event(Opened=True))
+                self.client.subscription_status = outcome
+                return snapshot()
+            self.client.async_get_status = read
+            result = await self.co._async_update_data()
+            self.assertEqual(result.zones[0].opened, outcome == "accepted")
+            self.co.async_update_listeners.assert_not_called()
+
+    async def test_invalid_or_unavailable(self):
+        for msg in (event(Opened="invalid"), event(99, Opened=True), event(10, AreaStatus="[,]"),
+                    event(10, Insert="unknown"), dict(event(Opened=True), source="other")):
+            self.client.on_event(msg)
+        self.client.ws_sessions += 1
+        self.client.on_event(event(Opened=True))
+        self.client.ws_sessions -= 1
+        self.co.last_update_success = False
+        self.client.on_event(event(Opened=True))
+        self.co.async_update_listeners.assert_not_called()
+        self.assertFalse(self.co.data.zones[0].opened)
+
+    async def test_disabled(self):
+        self.setup_live(False)
+        self.assertIsNone(self.client.on_event)
+        self.co.async_update_listeners.assert_not_called()
+        self.assertFalse(self.co.data.zones[0].opened)
+
+    async def test_early_confirmation(self):
+        self.client.async_insert_saig2 = AsyncMock(side_effect=lambda *_: self.client.on_event(event(10, Insert="ParA")))
+        self.co._start_confirm = Mock()
+        await self.co.async_arm("ParA")
+        self.co._start_confirm.assert_not_called()
+
+    async def test_matching_confirm_only(self):
+        self.co._confirm_targets[10] = "ParA"
+        self.client.on_event(event(10, Insert="Tot"))
+        self.assertIn(10, self.co._confirm_targets)
+        self.client.on_event(event(10, Insert="ParA"))
+        with patch.object(asyncio, "sleep", new_callable=AsyncMock):
+            await self.co._async_confirm()
+        self.co.async_refresh.assert_not_called()
+
+    async def test_reconnect_registers_again(self):
+        c = self.client
+        c._open_ws = AsyncMock(return_value=(Mock(), Mock(drain=AsyncMock())))
+        c._local_ip = Mock(return_value="127.0.0.1")
+        c._ws_recv = AsyncMock(return_value=None)
+        c._reader_loop = AsyncMock()
+        c._send_and_wait = AsyncMock(return_value={
+            "result": [{"token": "dummy", "secureinfo": {"publickey": "dummy"}}]})
+        try:
+            await c.connect()
+            self.assertEqual(c.subscription_status, "waiting")
+            c._send_and_wait = AsyncMock(side_effect=[{}, {}, {"result": [AREA, ZONE]}, OK])
+            with patch.object(asyncio, "sleep", new_callable=AsyncMock):
+                self.co.data = await self.co._async_update_data()
+            self.assertEqual(c.subscription_session, 2)
+            self.assertEqual(c.subscription_status, "accepted")
+            c.on_event(event(Opened=True))
+            self.assertTrue(self.co.data.zones[0].opened)
+        finally:
+            await c.disconnect()
+
+
+if __name__ == "__main__":
+    unittest.main()

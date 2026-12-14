@@ -17,6 +17,8 @@ from .const import (
     CONF_AREA_IDSF,
     CONF_DEVICE_PASSWORD,
     CONF_DUID,
+    CONF_LIVE_PUSH,
+    DEFAULT_LIVE_PUSH,
     CONF_SOURCE_UID,
     CONF_USERUID,
     DEFAULT_PORT,
@@ -79,8 +81,8 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     @staticmethod
     @callback
-    def async_get_options_flow(config_entry: config_entries.ConfigEntry) -> PartialOptionsFlow:
-        return PartialOptionsFlow()
+    def async_get_options_flow(config_entry: config_entries.ConfigEntry) -> ByAlarmOptionsFlow:
+        return ByAlarmOptionsFlow()
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> FlowResult:
         errors: dict[str, str] = {}
@@ -166,8 +168,8 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         )
 
 
-class PartialOptionsFlow(config_entries.OptionsFlowWithReload):
-    """Assign native Home Assistant modes to the available SAIG2 partials."""
+class ByAlarmOptionsFlow(config_entries.OptionsFlowWithReload):
+    """Configure SAIG2 updates and native partial modes."""
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> FlowResult:
         entry = self.config_entry
@@ -175,22 +177,23 @@ class PartialOptionsFlow(config_entries.OptionsFlowWithReload):
         if coordinator is None or not coordinator.last_update_success:
             return self.async_abort(reason="unavailable")
         partials = available_partials(coordinator.data)
-        if not partials:
-            return self.async_abort(reason="no_partials")
+        if not coordinator.data or not coordinator.data.saig2:
+            return self.async_abort(reason="not_saig2")
 
         current = entry.options.get(CONF_PARTIAL_MODES, DEFAULT_MODES)
         errors = {}
         if user_input is not None:
-            if set(user_input) != set(partials):
+            if set(user_input) != {*partials, CONF_LIVE_PUSH}:
                 return self.async_abort(reason="modes_changed")
             try:
-                mapping = assign_modes(current, user_input)
+                mapping = assign_modes(current, {key: user_input[key] for key in partials})
             except ValueError:
                 errors["base"] = "invalid_modes"
             else:
-                return self.async_create_entry(
-                    title="", data={**entry.options, CONF_PARTIAL_MODES: mapping}
-                )
+                options = dict(entry.options)
+                options[CONF_PARTIAL_MODES] = mapping
+                options[CONF_LIVE_PUSH] = user_input[CONF_LIVE_PUSH]
+                return self.async_create_entry(title="", data=options)
 
         choices = {
             "armed_night": "Night",
@@ -199,10 +202,11 @@ class PartialOptionsFlow(config_entries.OptionsFlowWithReload):
             "armed_custom_bypass": "Custom bypass",
         }
         values = user_input or current
+        enabled = (user_input or entry.options).get(CONF_LIVE_PUSH, DEFAULT_LIVE_PUSH)
+        fields = {vol.Required(key, default=values[key]): vol.In(choices) for key in partials}
+        fields[vol.Required(CONF_LIVE_PUSH, default=enabled)] = bool
         return self.async_show_form(
             step_id="init",
-            data_schema=vol.Schema({
-                vol.Required(key, default=values[key]): vol.In(choices) for key in partials
-            }),
+            data_schema=vol.Schema(fields),
             errors=errors,
         )

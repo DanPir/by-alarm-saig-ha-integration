@@ -1,14 +1,26 @@
 {
+  "exceptions": {
+    "arm_rejected": {
+      "message": "La centrale ha rifiutato l'inserimento (errore 23)."
+    },
+    "arm_rejected_late_zones": {
+      "message": "La centrale ha rifiutato l'inserimento (errore 23). Attività segnalata subito dopo il rifiuto: {zones}."
+    },
+    "arm_rejected_active_zones": {
+      "message": "La centrale ha rifiutato l'inserimento (errore 23). Zone attive durante il tentativo: {zones}."
+    }
+  },
   "options": {
     "step": {
       "init": {
-        "title": "Modalità di inserimento parziale",
-        "description": "Scegli una modalità diversa per ogni parziale, valida per tutte le aree. Se scegli la modalità di un parziale nascosto, le due modalità si scambiano. Verifica le automazioni dopo le modifiche.",
+        "title": "Impostazioni By-alarm Plus",
+        "description": "Lo stato completo viene verificato ogni 30 secondi. Scegli una modalità diversa per ogni parziale, valida per tutte le aree. Se scegli la modalità di un parziale nascosto, le due modalità si scambiano. Verifica le automazioni dopo le modifiche.",
         "data": {
           "ParA": "Parziale A",
           "ParB": "Parziale B",
           "ParC": "Parziale C",
-          "ParD": "Parziale D"
+          "ParD": "Parziale D",
+          "live_push": "Abilita aggiornamenti in tempo reale (solo By-alarm Plus / SAIG2)"
         }
       }
     },
@@ -17,7 +29,7 @@
     },
     "abort": {
       "unavailable": "Dati del gateway non disponibili.",
-      "no_partials": "Nessun parziale SAIG2 disponibile per questo utente.",
+      "not_saig2": "Queste impostazioni richiedono un gateway By-alarm Plus.",
       "modes_changed": "Modalità disponibili cambiate. Riapri le opzioni."
     }
   },

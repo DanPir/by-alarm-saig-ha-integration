@@ -28,7 +28,11 @@ class AlarmControlPanelState(str, enum.Enum):
 
 
 class HomeAssistantError(Exception):
-    pass
+    def __init__(self, *args, translation_domain=None, translation_key=None, translation_placeholders=None):
+        super().__init__(*args)
+        self.translation_domain = translation_domain
+        self.translation_key = translation_key
+        self.translation_placeholders = translation_placeholders
 
 
 class AlarmControlPanelEntityFeature(enum.IntFlag):
@@ -117,6 +121,11 @@ def status(blocks):
 
 
 class FakeCoord:
+    last_update_success = True
+
+    async def async_wait_for_zone_open(self, zone_ids):
+        return set()
+
     def __init__(self, data, area_idsf):
         self.data = data; self.area_idsf = area_idsf; self.calls = []
 
@@ -168,6 +177,8 @@ class FakeTask:
 def new_coord(data, started):
     """Coordinatore senza HA: i task di conferma passano dalla config entry (cancellati allo scaricamento)."""
     co = coord_mod.ByAlarmCoordinator.__new__(coord_mod.ByAlarmCoordinator)
+    co._insert_versions = {}
+    co.last_update_success = True
     co.data, co.hass, co._confirm_targets, co._confirm_task = data, object(), {}, None
 
     def create_task(hass, coro, name):
@@ -332,6 +343,54 @@ class TestPanels(unittest.TestCase):
         ents[0]._pending = ("Dis", 0)  # scadenza passata
         ents[0]._handle_coordinator_update()
         self.assertEqual(ents[0].alarm_state, S.ARMED_AWAY)  # torna allo stato vero
+
+    def test_arm_rejection_collects_both_observations(self):
+        data = status([area(10, "A", "Dis", "[1,2,3,4]", modes='[{"mode":"ParA"}]'),
+                       area(11, "B", "Dis", "[5]"), zone(20, 1, "Study PIR", True),
+                       zone(21, 2, "Window"), zone(22, 3, "Excluded", True),
+                       zone(23, 4, "Window"), zone(24, 5, "Other", True)])
+        data.zones[2].excluded = True
+        coord, (panel, _) = setup(data, 10)
+
+        async def reject(*args):
+            data.zones[0].opened = False
+            data.zones[1].opened = True
+            data.zones[3].opened = True
+            raise api.ByAlarmError(23, "doaction")
+
+        coord.async_arm = reject
+        with self.assertRaises(HomeAssistantError) as caught:
+            asyncio.run(panel.async_alarm_arm_night())
+        err = caught.exception
+        self.assertEqual(err.translation_domain, const.DOMAIN)
+        self.assertEqual(err.translation_key, "arm_rejected_active_zones")
+        self.assertEqual(err.translation_placeholders, {"zones": "Study PIR, Window"})
+        self.assertIsNone(panel._pending)
+        self.assertEqual(err.__cause__.code, 23)
+
+    def test_arm_rejection_generic_and_unrelated_errors(self):
+        for ids, opened, success in (("[]", True, True), ("[1]", False, True), ("[1]", True, False)):
+            coord, (panel,) = setup(status([area(10, "A", "Dis", ids, modes=MODES_DIS_TOT),
+                                            zone(20, 1, "Study PIR", opened)]), 10)
+            coord.last_update_success = success
+
+            async def reject(*args):
+                raise api.ByAlarmError(23, "doaction")
+
+            coord.async_arm = coord.async_disarm = reject
+            with self.assertRaises(HomeAssistantError) as caught:
+                asyncio.run(panel.async_alarm_arm_away())
+            self.assertEqual(caught.exception.translation_key, "arm_rejected")
+            self.assertEqual(caught.exception.translation_placeholders, {})
+            with self.assertRaises(api.ByAlarmError):
+                asyncio.run(panel.async_alarm_disarm())
+
+    def test_arm_rejection_translations(self):
+        for path in ("strings.json", "translations/it.json", "translations/en.json"):
+            with open(os.path.join(PKG, path), encoding="utf-8") as file:
+                errors = json.load(file)["exceptions"]
+            self.assertIn("23", errors["arm_rejected"]["message"])
+            self.assertIn("PIR", errors["arm_rejected_active_zones"]["message"].format(zones="PIR"))
 
     def test_comando_rifiutato_niente_in_corso(self):
         blocks = [area(21001, "Area A", "Dis", "[1,2]", modes=MODES_DIS_TOT)]
@@ -535,10 +594,13 @@ class TestRicollegamento(unittest.TestCase):
         fatte = []
 
         class Client:
+            push_enabled = False
+
             async def async_get_status(self):
                 fatte.append(1)
                 return status([area(21001, "Area A", letture[len(fatte) - 1], "[1]")])
         co.client = Client()
+        co.ws_observer = coord_mod.WebSocketObserver(co.client)
         sleep = coord_mod.asyncio.sleep
         coord_mod.asyncio.sleep = lambda s: sleep(0)
         try:
