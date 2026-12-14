@@ -6,11 +6,12 @@ the other tests: no gateway is contacted.
 import asyncio
 import json
 import struct
+import sys
 import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
-from test_panels import api, const
+from test_panels import _load, api, const
 from test_options import load_flow_module
 
 ATTACH_OK = {"error": 0, "function": "attach",
@@ -261,6 +262,71 @@ class ConfigFlowProfileTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["reason"], "reauth_successful")
         self.assertEqual(result["data"][const.CONF_CLIENT_PROFILE], api.CLIENT_PROFILE_USER)
         self.assertEqual(result["data"]["source_uid"], "client")
+
+
+LEGACY_ENTRY_DATA = {**USER_INPUT, "source_uid": "client", "area_idsf": 21001}  # no client_profile
+
+
+def load_init_module():
+    """The integration's __init__ with the few extra Home Assistant stand-ins it imports."""
+    modules = {
+        "homeassistant.components.http": SimpleNamespace(StaticPathConfig=lambda *a: a),
+        "homeassistant.const": SimpleNamespace(
+            CONF_HOST="host", CONF_PIN="pin", CONF_USERNAME="username",
+            EVENT_HOMEASSISTANT_STARTED="homeassistant_started",
+            Platform=SimpleNamespace(ALARM_CONTROL_PANEL="alarm_control_panel", BINARY_SENSOR="binary_sensor"),
+        ),
+        "homeassistant.loader": SimpleNamespace(async_get_integration=AsyncMock()),
+        "homeassistant.core": SimpleNamespace(Event=object, HomeAssistant=object, callback=lambda f: f),
+    }
+    with patch.dict(sys.modules, modules):
+        return _load("__init__")
+
+
+class LegacyEntryTests(unittest.IsolatedAsyncioTestCase):
+    """Entries created before the "Account type" option have no client_profile."""
+
+    async def setup_with(self, data):
+        init = load_init_module()
+        built = []
+
+        class RecordingClient:
+            def __init__(self, **kwargs):
+                built.append(kwargs)
+
+            async def connect(self):
+                raise api.ByAlarmConnectionError("offline")  # stop the setup right after
+
+        entry = SimpleNamespace(data=data, options={}, entry_id="entry")
+        with patch.object(init, "ByAlarmClient", RecordingClient), \
+                patch.object(init, "_async_register_card", AsyncMock()):
+            with self.assertRaises(Exception):
+                await init.async_setup_entry(SimpleNamespace(data={}), entry)
+        return built[0]
+
+    async def test_legacy_entry_connects_with_auto(self):
+        kwargs = await self.setup_with(dict(LEGACY_ENTRY_DATA))
+        self.assertEqual(kwargs["client_profile"], api.CLIENT_PROFILE_AUTO)
+
+    async def test_saved_profile_is_used(self):
+        kwargs = await self.setup_with({**LEGACY_ENTRY_DATA, const.CONF_CLIENT_PROFILE: api.CLIENT_PROFILE_USER})
+        self.assertEqual(kwargs["client_profile"], api.CLIENT_PROFILE_USER)
+
+    async def test_auto_on_a_legacy_entry_still_attaches_as_installer_first(self):
+        # same behaviour as before the option existed: instapp / 2.2 on the first attempt
+        client = api.ByAlarmClient("192.0.2.10", "someone@example.com", "uid", "gateway", "device-pw",
+                                   "client", "1234", client_profile=api.CLIENT_PROFILE_AUTO)
+        self.assertEqual(client.client_profile, api.CLIENT_PROFILE_AUTO)
+        self.assertEqual(api.CLIENT_PROFILES[api.CLIENT_PROFILE_INSTALLER], ("instapp", "2.2"))
+
+    def test_reauth_form_of_a_legacy_entry_defaults_to_auto(self):
+        flow_mod = load_flow_module()
+        flow = flow_mod.ConfigFlow()
+        flow.hass = SimpleNamespace(config_entries=SimpleNamespace(
+            async_get_entry=lambda entry_id: SimpleNamespace(data=dict(LEGACY_ENTRY_DATA))))
+        flow.context = {"entry_id": "entry"}
+        form = asyncio.run(flow.async_step_reauth_confirm())
+        self.assertIn((const.CONF_CLIENT_PROFILE, api.CLIENT_PROFILE_AUTO), form["data_schema"])
 
 
 if __name__ == "__main__":
