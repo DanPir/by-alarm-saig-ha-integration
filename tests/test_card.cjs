@@ -203,6 +203,7 @@ test("compact card keeps the countdown last, including after a badge disappears"
     attributes.zone_aperte = ["A"];
     card._updateBadges();
     assert.equal(children.length, 2);
+    assert.equal(children[0].title, "Open zones: 1\nA");
     assert.equal(children.at(-1), card._clock);
     attributes.zone_aperte = [];
     card._updateBadges();

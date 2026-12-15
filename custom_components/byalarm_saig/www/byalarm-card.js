@@ -125,19 +125,27 @@ class ByAlarmCard extends HTMLElement {
     const panel = this._hass?.states[this._config.entity];
     const badges = this._config.show_zones === false ? [] :
       byAlarmBadges(panel, this._hass?.language?.startsWith("it"));
-    const nodes = badges.map(({ label, icon, value, color }) => {
-      const badge = document.createElement("span");
-      badge.style.cssText = "display:inline-flex;align-items:center;justify-content:center;gap:3px;" +
+    const nodes = badges.map(({ label, icon, value, color, names }) => {
+      const badge = document.createElement("button");
+      badge.type = "button";
+      badge.style.cssText = "font:inherit;box-sizing:content-box;display:inline-flex;align-items:center;justify-content:center;gap:3px;" +
         "border-radius:12px;min-width:10px;padding:1px 5px;border:1px solid currentColor;" +
         "background:var(--card-background-color);";
       badge.style.color = color;
       badge.style.color = `color-mix(in srgb, ${color} 62%, var(--primary-text-color))`;
       badge.style.background = `color-mix(in srgb, ${color} 12%, var(--card-background-color))`;
-      badge.setAttribute("role", "img");
-      badge.setAttribute("aria-label", `${label}: ${value}`);
+      badge.title = [`${label}: ${value}`, ...names].join("\n");
+      badge.setAttribute("aria-label", badge.title);
+      if (window.matchMedia?.("(any-hover: hover)").matches) {
+        badge.style.pointerEvents = "auto";
+        badge.style.cursor = "pointer";
+      }
+      badge.onclick = () => this.dispatchEvent(new CustomEvent("hass-more-info", {
+        bubbles: true, composed: true, detail: { entityId: this._config.entity },
+      }));
       const symbol = document.createElement("ha-icon");
       symbol.icon = icon;
-      symbol.style.cssText = "--mdc-icon-size:14px;align-items:center;";
+      symbol.style.cssText = "--mdc-icon-size:14px;align-items:center;pointer-events:none;";
       badge.append(symbol, String(value));
       return badge;
     });
@@ -363,14 +371,14 @@ function byAlarmBadges(panel, it) {
   const badges = [];
   if (data.active || panel.state === "triggered") {
     const alarm = panel.state === "triggered";
-    const count = alarm ? data.last.length : data.memory.length;
+    const names = alarm ? data.last : data.memory;
     badges.push({ label: alarm ? (it ? "Allarme" : "Alarm") : (it ? "Memoria allarme" : "Alarm memory"),
-      icon: "mdi:alarm-light", value: count || "!", color: alarmTones.memory });
+      icon: "mdi:alarm-light", value: names.length || "!", names, color: alarmTones.memory });
   }
   if (data.opened.length) badges.push({ label: it ? "Zone aperte" : "Open zones",
-    icon: "mdi:door-open", value: data.opened.length, color: alarmTones.opened });
+    icon: "mdi:door-open", value: data.opened.length, names: data.opened, color: alarmTones.opened });
   if (data.excluded.length) badges.push({ label: it ? "Zone escluse" : "Excluded zones",
-    icon: "mdi:shield-off-outline", value: data.excluded.length, color: alarmTones.excluded });
+    icon: "mdi:shield-off-outline", value: data.excluded.length, names: data.excluded, color: alarmTones.excluded });
   return badges;
 }
 

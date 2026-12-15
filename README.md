@@ -162,7 +162,8 @@ of affected zones appended — buttons are never disabled, since the
 protocol doesn't expose which arm mode(s) a given zone would actually
 block. The compact card shows non-empty counts on the right for alarm
 or memory zones (red), open zones (blue) and excluded zones (purple).
-An area alarm or memory without a zone count shows `!`. The optional
+Hover over a badge to see the zone names. An area alarm or memory
+without a zone count shows `!`. The optional
 exit countdown always comes last. Set `show_zones: false` to hide the
 zone badges and button warnings while keeping the countdown.
 
