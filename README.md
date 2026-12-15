@@ -139,6 +139,10 @@ For example, assigning Partial B to Night changes its tooltip to
 "Night (Partial B)". The native tile controls which buttons are available
 for the area. The card keeps the native SAIG2 icons.
 
+| Disarmed | Armed Night |
+| --- | --- |
+| ![Compact card with Disarm selected](docs/images/card-disarmed.png) | ![Compact card with Night selected and a green shield](docs/images/card-night.png) |
+
 To use it, manually add a card to your dashboard (card YAML mode, or "Add
 card" -> search for "Vimar By-alarm Card" if it shows up in the list):
 
@@ -356,6 +360,14 @@ The dialog shows the estimated exit countdown when available, area-specific alar
 controls, alarm memory, open zones and excluded zones. The lists are read-only.
 An excluded zone may also be open. Choose **Open native panel** for the
 standard Home Assistant dialog, including history and settings.
+
+<img src="docs/images/extended-alarm-memory.png" alt="Disarmed panel with a red shield and one zone listed under Alarm memory" width="360">
+
+The panel is **disarmed** in this example. The red shield highlights a
+stored alarm. The **Alarm memory** row identifies the affected zone.
+Open zones appear in blue and excluded zones in purple. When both are
+present, the shield is split between blue and purple. An active alarm
+or stored alarm takes priority and turns the whole shield red.
 
 When enabled, the integration also registers the module outside Lovelace.
 Reload the frontend before testing a direct link to the device page.
