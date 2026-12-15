@@ -60,12 +60,19 @@ class ByAlarmCard extends HTMLElement {
       this.appendChild(this._innerCard);
       this.style.position = "relative";
       this.style.display = "block";
+      this._indicators = document.createElement("div");
+      this._indicators.style.cssText = "position:absolute;inset-inline-end:12px;top:17px;" +
+        "display:flex;align-items:center;gap:4px;pointer-events:none;white-space:nowrap;" +
+        "font-size:12px;font-weight:500;line-height:20px;font-variant-numeric:tabular-nums;";
+      this.appendChild(this._indicators);
       this._clock = document.createElement("span");
       this._clock.hidden = true;
-      this._clock.style.cssText = "position:absolute;inset-inline-end:12px;top:16px;" +
-        "pointer-events:none;background:var(--primary-background-color);color:var(--primary-text-color);" +
-        "border-radius:12px;padding:4px 8px;font-size:13px;font-variant-numeric:tabular-nums;";
-      this.appendChild(this._clock);
+      this._clock.style.cssText = "background:var(--primary-background-color);color:var(--primary-text-color);" +
+        "border-radius:12px;padding:2px 6px;";
+      this._indicators.appendChild(this._clock);
+      this._sizeObserver = new ResizeObserver(() => this._fitIndicators());
+      this._observeSize();
+      this._updateBadges();
       this._updateClock();
 
       this._built = true;
@@ -88,10 +95,58 @@ class ByAlarmCard extends HTMLElement {
   }
 
   connectedCallback() {
+    this._observeSize();
     this._updateClock();
   }
 
+  _observeSize() {
+    if (!this.isConnected || !this._sizeObserver) return;
+    this._sizeObserver.observe(this);
+    this._sizeObserver.observe(this._indicators);
+  }
+
+  _fitIndicators() {
+    if (!this._indicators) return;
+    const badges = [...this._indicators.children].filter(el => el !== this._clock);
+    const budget = this.clientWidth - 180 - (this._clock.hidden ? 0 : this._clock.offsetWidth + 4);
+    const compact = badges.length * 48 > budget;
+    for (const badge of badges) {
+      badge.firstElementChild.style.display = compact ? "none" : "inline-flex";
+    }
+    const info = this._innerCard.shadowRoot?.querySelector("ha-tile-info, .info");
+    if (info) {
+      const width = this._indicators.offsetWidth;
+      info.style.marginInlineEnd = width ? (width + 8) + "px" : "";
+    }
+  }
+
+  _updateBadges() {
+    if (!this._indicators) return;
+    const panel = this._hass?.states[this._config.entity];
+    const badges = this._config.show_zones === false ? [] :
+      byAlarmBadges(panel, this._hass?.language?.startsWith("it"));
+    const nodes = badges.map(({ label, icon, value, color }) => {
+      const badge = document.createElement("span");
+      badge.style.cssText = "display:inline-flex;align-items:center;justify-content:center;gap:3px;" +
+        "border-radius:12px;min-width:10px;padding:1px 5px;border:1px solid currentColor;" +
+        "background:var(--card-background-color);";
+      badge.style.color = color;
+      badge.style.color = `color-mix(in srgb, ${color} 62%, var(--primary-text-color))`;
+      badge.style.background = `color-mix(in srgb, ${color} 12%, var(--card-background-color))`;
+      badge.setAttribute("role", "img");
+      badge.setAttribute("aria-label", `${label}: ${value}`);
+      const symbol = document.createElement("ha-icon");
+      symbol.icon = icon;
+      symbol.style.cssText = "--mdc-icon-size:14px;align-items:center;";
+      badge.append(symbol, String(value));
+      return badge;
+    });
+    this._indicators.replaceChildren(...nodes, this._clock);
+    this._fitIndicators();
+  }
+
   disconnectedCallback() {
+    this._sizeObserver?.disconnect();
     clearTimeout(this._clockTimer);
     clearTimeout(this._patchTimer);
   }
@@ -116,7 +171,10 @@ class ByAlarmCard extends HTMLElement {
     const changed = this._hass?.states[this._config?.entity] !== hass.states[this._config?.entity]
       || this._hass?.language !== hass.language;
     this._hass = hass;
-    if (changed) this._updateClock();
+    if (changed) {
+      this._updateBadges();
+      this._updateClock();
+    }
     if (this._innerCard) {
       this._innerCard.hass = hass;
     }
@@ -135,6 +193,7 @@ class ByAlarmCard extends HTMLElement {
    * retry di _schedulePatch).
    */
   _applyPatches() {
+    this._fitIndicators();
     const ready = this._patchOptions();
     const panel = this._hass?.states[this._config.entity];
     if (!this._innerCard || !panel) return ready;
@@ -297,6 +356,23 @@ function byAlarmCountdown(panel, now) {
 }
 
 const alarmTones = { memory: "#d32f2f", opened: "#1565c0", excluded: "#8e44c5" };
+
+function byAlarmBadges(panel, it) {
+  if (!panel || ["unknown", "unavailable"].includes(panel.state)) return [];
+  const data = byAlarmSummary(panel.attributes);
+  const badges = [];
+  if (data.active || panel.state === "triggered") {
+    const alarm = panel.state === "triggered";
+    const count = alarm ? data.last.length : data.memory.length;
+    badges.push({ label: alarm ? (it ? "Allarme" : "Alarm") : (it ? "Memoria allarme" : "Alarm memory"),
+      icon: "mdi:alarm-light", value: count || "!", color: alarmTones.memory });
+  }
+  if (data.opened.length) badges.push({ label: it ? "Zone aperte" : "Open zones",
+    icon: "mdi:door-open", value: data.opened.length, color: alarmTones.opened });
+  if (data.excluded.length) badges.push({ label: it ? "Zone escluse" : "Excluded zones",
+    icon: "mdi:shield-off-outline", value: data.excluded.length, color: alarmTones.excluded });
+  return badges;
+}
 
 function byAlarmTone(state, data) {
   if (state === "triggered" || data.active) return alarmTones.memory;

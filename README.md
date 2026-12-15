@@ -160,7 +160,11 @@ If any zone is open or tampered, all arm buttons (except
 Disarm) turn to the theme's warning color and their tooltip gets the list
 of affected zones appended — buttons are never disabled, since the
 protocol doesn't expose which arm mode(s) a given zone would actually
-block. Set `show_zones: false` to turn this warning off entirely.
+block. The compact card shows non-empty counts on the right for alarm
+or memory zones (red), open zones (blue) and excluded zones (purple).
+An area alarm or memory without a zone count shows `!`. The optional
+exit countdown always comes last. Set `show_zones: false` to hide the
+zone badges and button warnings while keeping the countdown.
 
 ## Optional: bridging to Alarmo
 

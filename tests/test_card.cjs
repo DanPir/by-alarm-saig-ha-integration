@@ -179,6 +179,48 @@ test("dialog orders partials by letter between Disarm and Away", () => {
     "disarmed,armed_vacation,armed_night,armed_custom_bypass,armed_home,armed_away");
 });
 
+test("compact badges count overlapping categories independently and hide stale counts", () => {
+  const panel = { state: "arming", attributes: {
+    zone_in_memoria: ["A"], zone_aperte: ["A", "B"], zone_escluse: ["B", "C", "D"],
+  }};
+  const badges = context.byAlarmBadges(panel, true);
+  assert.equal(badges.map(b => b.value).join(), "1,2,3");
+  assert.equal(badges.map(b => b.color).join(), "#d32f2f,#1565c0,#8e44c5");
+  assert.equal(badges[1].label, "Zone aperte");
+  panel.state = "unavailable";
+  assert.equal(context.byAlarmBadges(panel).length, 0);
+});
+
+test("compact card keeps the countdown last, including after a badge disappears", () => {
+  const { card, attributes } = fixture();
+  card._clock = {};
+  card._fitIndicators = () => {};
+  let children;
+  card._indicators = { replaceChildren: (...nodes) => { children = nodes; } };
+  const create = context.document.createElement;
+  context.document.createElement = () => ({ style: {}, append() {}, setAttribute() {} });
+  try {
+    attributes.zone_aperte = ["A"];
+    card._updateBadges();
+    assert.equal(children.length, 2);
+    assert.equal(children.at(-1), card._clock);
+    attributes.zone_aperte = [];
+    card._updateBadges();
+    assert.deepEqual(children, [card._clock]);
+  } finally {
+    context.document.createElement = create;
+  }
+});
+
+test("compact alarm badge distinguishes area memory from the last alarm", () => {
+  const panel = { state: "disarmed", attributes: { zone_ultimo_allarme: ["A", "B"] } };
+  assert.equal(context.byAlarmBadges(panel).length, 0);
+  panel.attributes.allarme_in_memoria = true;
+  assert.equal(context.byAlarmBadges(panel)[0].value, "!");
+  panel.state = "triggered";
+  assert.equal(context.byAlarmBadges(panel)[0].value, 2);
+});
+
 test("shield follows memory, open zones, exclusions and then panel state", () => {
   const data = context.byAlarmSummary({});
   const color = () => context.byAlarmTone("disarmed", data);
