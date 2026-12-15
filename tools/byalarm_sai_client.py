@@ -17,12 +17,12 @@ Uso rapido:
 
     client = ByAlarmClient(
         host="192.168.178.32",
-        username="daniele.pirro@gmail.com",
-        useruid="99675407-2df9-4f6f-b3dc-c8225611af80",
-        duid="A32250FBB01025",
-        device_password="vN*FGufacU*pjLJk",
-        source_uid="53e7af14-b92f-4376-a2d4-f69a293e0c1e",
-        pin="051329",
+        username="<email account Vimar>",
+        useruid="<user uid>",
+        duid="<duid del gateway>",
+        device_password="<password del dispositivo>",
+        source_uid="<source uid>",
+        pin="<PIN utente>",
     )
     client.connect()
     print(client.get_status())

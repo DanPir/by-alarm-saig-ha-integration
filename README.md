@@ -14,7 +14,7 @@ system:
 | SAIG gateway IP address | Home router / VIEW app ("Connection parameters") |
 | Vimar account email | Your Vimar account |
 | User UID | `sub` claim of the account's JWT token (requires a one-time analysis of the app's traffic) |
-| Device DUID | The identifier of the **SAIG** model gateway (e.g. `A32250FBB01025`) among the devices associated with your system (VIEW app -> Settings -> System Info) |
+| Device DUID | The identifier of the **SAIG** model gateway (a 14-character code such as `A00000000000000`) among the devices associated with your system (VIEW app -> Settings -> System Info) |
 | Device password | Saved (encrypted) by VIEW Pro in `associations.json` |
 | PIN | The user code you use on the alarm's physical keypad |
 
