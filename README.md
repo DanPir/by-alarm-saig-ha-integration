@@ -282,6 +282,10 @@ automatically:
   transponder, key readers, remotes, scenarios or By-me Plus, so they are
   useful only where they are used. Single outputs (relay, OC, AUX) are not
   reported by the gateway
+- a diagnostic **GSM communicator battery** sensor (%) when a mobile
+  communicator is detected at setup. It uses the existing 30-second poll
+  and works with real-time updates turned off. Missing or invalid readings
+  appear as unknown. Panel battery faults are reported separately.
 - control unit anomaly sensors (mains, battery, GSM/PSTN, tamper, ...) and
   tamper sensors for keypads and expansions; any value other than `Idle`
   turns the sensor on, and the raw value is available as an attribute

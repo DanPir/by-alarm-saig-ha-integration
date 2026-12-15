@@ -158,6 +158,14 @@ class SystemStatus:
     anomalies_idsf: int | None = None
     devices: list = field(default_factory=list)
     lines: list = field(default_factory=list)  # linee di attivazione (By-alarm Plus)
+    communicator_batteries: dict[int, int | None] = field(default_factory=dict)
+
+
+def _battery_percentage(value: object) -> int | None:
+    """Accept integer percentages, including the gateway's decimal strings."""
+    if isinstance(value, str) and 1 <= len(value) <= 3 and value.isascii() and value.isdecimal():
+        value = int(value)
+    return value if type(value) is int and 0 <= value <= 100 else None
 
 
 def parse_gateway_bool(value: object) -> bool | None:
@@ -830,6 +838,13 @@ class ByAlarmClient:
                 status.anomalies_idsf = block.get('idsf')
                 status.anomalies = {e.get("sfetype"): e.get("value") for e in elements
                                     if str(e.get("sfetype", "")).startswith("SFE_State_")}
+
+            elif sstype == "SS_SaiPlant_MobileCommunicator":
+                key = block.get("idsf")
+                if type(key) is int:
+                    status.communicator_batteries[key] = _battery_percentage(
+                        get_elem(elements, "SFE_State_DeviceBatteryLevel")
+                    )
 
             elif sstype == "SS_ByalarmCommand_Saig2":
                 status.lines.append(ActivationLine(

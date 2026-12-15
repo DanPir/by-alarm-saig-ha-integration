@@ -77,6 +77,9 @@
         }
       }
     },
+    "sensor": {
+      "gsm_battery": { "name": "GSM communicator battery" }
+    },
     "binary_sensor": {
       "area_alarm": { "name": "Alarm active" },
       "area_alarm_memory": { "name": "Alarm memory" },

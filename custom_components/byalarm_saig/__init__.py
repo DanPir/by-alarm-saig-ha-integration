@@ -29,7 +29,7 @@ from .ws_observer import WebSocketObserver
 
 _LOGGER = logging.getLogger(__name__)
 
-PLATFORMS: list[Platform] = [Platform.ALARM_CONTROL_PANEL, Platform.BINARY_SENSOR]
+PLATFORMS: list[Platform] = [Platform.ALARM_CONTROL_PANEL, Platform.BINARY_SENSOR, Platform.SENSOR]
 
 CARD_URL_PATH = "/byalarm_saig/byalarm-card.js"
 _card_registered = False
