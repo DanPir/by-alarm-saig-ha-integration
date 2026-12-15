@@ -31,7 +31,7 @@ Follow the panel's exit phase even when the estimate disagrees. Clear
 estimates on disarm or session loss. If the start was missed, display
 the phase without inventing a remaining time. Keep polling unchanged.
 
-## Exclusions and command permissions
+## M6 - Exclusions and command permissions
 
 Push and polling both reported SFE_State_Excluded. Temporary exclusions
 cleared on disarm in the observed cycles. Confirm other exclusion types
@@ -41,6 +41,19 @@ Treat zone exclusion, forced arming and immediate activation as separate
 features. Discovery of SFE_Cmd_Inclusion alone does not establish write
 permission. The mapping between View options and the protocol flags
 remains unverified. Never silently retry a rejected command.
+
+Check whether each zone's `SFE_Cmd_Inclusion` descriptor exposes the
+`enable` flag observed in M5. This is still unverified. For read-only
+diagnostics, count descriptors by flag state (absent, unrecognized,
+false, true) without exporting zone names, identifiers or raw values.
+
+Compare fresh snapshots for the same zone and operating state with
+only the **Exclude zones** permission changed. Separately check whether
+the flag varies with zone state while permissions stay fixed. Keep
+`SFE_State_Excluded` separate from command availability. Until scope and
+semantics are verified, keep exclusions read-only. A future control
+should require an explicit true flag for the selected zone and user
+confirmation. Verify the resulting state through push or polling.
 
 ## Battery and fault reporting
 
@@ -57,16 +70,23 @@ does not identify a specific device or provide a battery percentage.
 ## M5 — Alarm memory
 
 The observed SAIG2 discovery advertised `SFE_Cmd_MemResetAll` on
-`SS_SaiPlant_All_Saig2`. Its empty discovery value and missing flags were
-identical before and after a manual reset. Neither establishes the request
+`SS_SaiPlant_All_Saig2`. Its discovery value was empty before and after
+a manual reset. The earlier diagnostics omitted `enable`. Neither the
+empty value nor the absence of a reported flag establishes the request
 payload, affected areas or authorization. Keep reset controls out of the
 dialog until the operation is verified.
 
 The SystemFunction 1.9.1 changelog (entry 1.4.9) mentions an `enable`
 tag for this command. Earlier diagnostics checked only `enabled` among
 these two spellings. Check `enable_present` alongside `flags.enable` to
-distinguish a missing field from an unrecognized value. The specification
-tag may be static metadata rather than a per-user permission.
+distinguish a missing field from an unrecognized value.
+
+Two successful reads showed `enable_present: true` in both cases.
+Before enabling **System recovery**, `flags.enable` was false with alarm
+memory present. After enabling it, the flag was true and the memory was
+clear. Both variables changed, so the comparison cannot isolate the
+effect of the permission. Recheck with the same memory state across
+profiles before relying on the flag. No reset from HA has been verified.
 
 By-alarm Plus Manager manual (English, p. 35) associates **System recovery**
 with clearing alarm memories. In VIEW, a profile with this permission
