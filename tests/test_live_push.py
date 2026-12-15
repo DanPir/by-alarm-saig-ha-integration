@@ -100,6 +100,43 @@ class LiveTests(unittest.IsolatedAsyncioTestCase):
     async def test_extended_subscription_includes_all_supported_blocks(self):
         await self.register_extended()
         self.assertEqual(set(self.client.subscription_targets), {10, 20, 30, 40, 50})
+        self.assertNotIn("SFE_State_Armed", self.client.subscription_targets[20])
+
+    async def test_zone_armed_push_updates_only_the_target_attribute(self):
+        blocks = self.extended_blocks()
+        blocks[1]["elements"].append({"sfetype": "SFE_State_Armed", "value": "False"})
+        blocks.append(zone(21, 2, "Door"))
+        self.client.subscription_targets.clear()
+        self.client._send_and_wait = AsyncMock(return_value=OK)
+        await self.client._register_subscription(blocks)
+        self.assertIn("SFE_State_Armed", self.client.subscription_targets[20])
+        self.assertNotIn("SFE_State_Armed", self.client.subscription_targets[21])
+        self.co.data = status(blocks)
+        self.client.on_event(event(20, Armed="True"))
+        self.client.on_event(event(20, Armed=True))
+        self.client.on_event(event(20, Armed=0))
+        self.client.on_event(event(21, Armed=True))
+        self.co.async_update_listeners.assert_called_once()
+        self.assertTrue(self.co.data.zones[0].armed)
+        self.assertFalse(self.co.data.zones[0].opened)
+        self.assertIsNone(self.co.data.zones[1].armed)
+        self.client.on_event(event(20, Armed=False, Opened=True))
+        self.assertFalse(self.co.data.zones[0].armed)
+        self.assertTrue(self.co.data.zones[0].opened)
+
+    async def test_armed_push_during_poll_and_later_reconciliation(self):
+        self.client.subscription_targets[20].append("SFE_State_Armed")
+        blocks = self.extended_blocks()
+        blocks[1]["elements"].append({"sfetype": "SFE_State_Armed", "value": "False"})
+
+        async def read():
+            self.client.on_event(event(Armed=True))
+            return status(blocks)
+
+        self.client.async_get_status = read
+        self.assertTrue((await self.co._async_update_data()).zones[0].armed)
+        self.client.async_get_status = AsyncMock(return_value=status(blocks))
+        self.assertFalse((await self.co._async_update_data()).zones[0].armed)
 
     async def test_fallback_once(self):
         for reply, expected in ((OK, "accepted"), (api.ByAlarmError(3, "register"), "rejected")):

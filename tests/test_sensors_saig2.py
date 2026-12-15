@@ -127,6 +127,30 @@ def setup(data):
 
 
 class TestSensorsSaig2(unittest.TestCase):
+    def test_inserita_preserves_open_state_and_entity_ids(self):
+        baseline = setup(status(plus()))
+        key = "D_zone_30001_opened"
+        self.assertNotIn("inserita", baseline[key].extra_state_attributes)
+        for raw, expected in (("True", True), ("False", False), (True, True), (False, False),
+                              (None, None), ("unknown", None), (1, None), ([], None)):
+            with self.subTest(raw=raw):
+                blocks = plus()
+                blocks[-1]["elements"].append({"sfetype": "SFE_State_Armed", "value": raw})
+                entities = setup(status(blocks[::-1]))
+                self.assertEqual(entities.keys(), baseline.keys())
+                self.assertFalse(entities[key].is_on)
+                attrs = entities[key].extra_state_attributes
+                if expected is None:
+                    self.assertNotIn("inserita", attrs)
+                else:
+                    self.assertIs(attrs["inserita"], expected)
+
+    def test_original_saig_omits_inserita(self):
+        block = plus()[-1]
+        block["elements"].append({"sfetype": "SFE_State_Armed", "value": True})
+        ids = setup(status([{"sstype": "SS_Service_Saig"}, block]))
+        self.assertNotIn("inserita", ids["D_zone_30001_opened"].extra_state_attributes)
+
     def test_niente_sensori_generali_finti(self):
         ids = setup(status(plus()))
         for finto in ("zone_tamper", "zone_mask", "device_tamper_alarm",

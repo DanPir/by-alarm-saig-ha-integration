@@ -270,6 +270,12 @@ automatically:
   and nothing is sent to the gateway
 - per-zone open, tamper and masking sensors (masking disabled by default:
   enable it only for detectors with anti-masking)
+- the existing zone opening sensor exposes the boolean attribute `inserita`
+  when the gateway reports a valid `SFE_State_Armed` value. It indicates
+  whether the zone is armed independently of the sensor's open/closed state.
+  A missing attribute means unknown. Zones can report `true` during the
+  exit delay, so use the alarm panel state to check when arming completes.
+  Polling updates this attribute even when real-time updates are off.
 - one diagnostic sensor per activation line (`SS_ByalarmCommand_Saig2`, on
   when the line is active), named as in the control unit and disabled by
   default: activation lines group outputs driven by keypads with
