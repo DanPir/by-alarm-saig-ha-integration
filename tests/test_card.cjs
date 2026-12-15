@@ -10,6 +10,7 @@ vm.runInNewContext(fs.readFileSync(path.join(__dirname,
   "../custom_components/byalarm_saig/www/byalarm-card.js"), "utf8"), {
   HTMLElement: class {},
   window: {},
+  clearTimeout, setTimeout, Date,
   customElements: { define: (_, ctor) => { Card = ctor; } },
   document: { createElement: () => ({ tagName: "HA-ICON", style: {} }) },
 });
@@ -79,4 +80,29 @@ test("original SAIG keeps the perimeter icon and labels", () => {
   card._patchOptions();
   assert.equal(buttons.armed_home.title, "Perimetrale (INT)");
   assert.equal(buttons.armed_home.icon.icon, "mdi:dots-square");
+});
+
+test("estimated exit clock follows panel state and expires without changing it", (t) => {
+  const { card, attributes } = fixture();
+  const panel = card._hass.states.panel;
+  t.mock.method(Date, "now", () => 100000);
+  card.isConnected = true;
+  card._clock = { setAttribute() {} };
+  panel.state = "arming";
+  attributes.tempo_di_uscita = true;
+  card._updateClock();
+  assert.equal(card._clock.hidden, true);
+  attributes.estimated_exit_end = 220;
+  card._updateClock();
+  assert.equal(card._clock.textContent, "≈ 2:00");
+  assert.equal(card._clock.hidden, false);
+  panel.state = "armed_away";
+  card._updateClock();
+  assert.equal(card._clock.hidden, true);
+  panel.state = "arming";
+  attributes.estimated_exit_end = 99;
+  card._updateClock();
+  assert.equal(card._clock.hidden, true);
+  assert.equal(panel.state, "arming");
+  card.disconnectedCallback();
 });

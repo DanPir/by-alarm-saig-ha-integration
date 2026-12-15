@@ -58,6 +58,15 @@ class ByAlarmCard extends HTMLElement {
 
       this.innerHTML = "";
       this.appendChild(this._innerCard);
+      this.style.position = "relative";
+      this.style.display = "block";
+      this._clock = document.createElement("span");
+      this._clock.hidden = true;
+      this._clock.style.cssText = "position:absolute;inset-inline-end:12px;top:16px;" +
+        "pointer-events:none;background:var(--primary-background-color);color:var(--primary-text-color);" +
+        "border-radius:12px;padding:4px 8px;font-size:13px;font-variant-numeric:tabular-nums;";
+      this.appendChild(this._clock);
+      this._updateClock();
 
       this._built = true;
       // il componente nativo fa il suo render interno in modo asincrono:
@@ -78,10 +87,40 @@ class ByAlarmCard extends HTMLElement {
     }, 100);
   }
 
+  connectedCallback() {
+    this._updateClock();
+  }
+
+  disconnectedCallback() {
+    clearTimeout(this._clockTimer);
+    clearTimeout(this._patchTimer);
+  }
+
+  _updateClock() {
+    clearTimeout(this._clockTimer);
+    if (!this._clock || !this.isConnected) return;
+    const panel = this._hass?.states[this._config.entity];
+    const end = panel?.attributes.estimated_exit_end;
+    const remaining = end * 1000 - Date.now();
+    if (panel?.state !== "arming" || panel.attributes.tempo_di_uscita !== true ||
+        !Number.isFinite(end) || remaining <= 0) {
+      this._clock.hidden = true;
+      return;
+    }
+    const seconds = Math.ceil(remaining / 1000);
+    const text = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+    this._clock.textContent = `≈ ${text}`;
+    const label = this._hass.language?.startsWith("it") ? "Tempo di uscita stimato" : "Estimated exit time";
+    this._clock.setAttribute("aria-label", `${label} ${text}`);
+    this._clock.hidden = false;
+    this._clockTimer = setTimeout(() => this._updateClock(), remaining - (seconds - 1) * 1000);
+  }
+
   set hass(hass) {
     const changed = this._hass?.states[this._config?.entity] !== hass.states[this._config?.entity]
       || this._hass?.language !== hass.language;
     this._hass = hass;
+    if (changed) this._updateClock();
     if (this._innerCard) {
       this._innerCard.hass = hass;
     }

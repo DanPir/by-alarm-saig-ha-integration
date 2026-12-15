@@ -20,11 +20,13 @@
           "ParB": "Partial B",
           "ParC": "Partial C",
           "ParD": "Partial D",
+          "exit_delay_seconds": "Estimated exit delay in seconds (0 disables countdown)",
           "live_push": "Enable real-time updates (By-alarm Plus / SAIG2 only)"
         }
       }
     },
     "error": {
+      "invalid_seconds": "Enter a non-negative whole number of seconds.",
       "invalid_modes": "Select a different mode for each partial."
     },
     "abort": {

@@ -20,11 +20,13 @@
           "ParB": "Parziale B",
           "ParC": "Parziale C",
           "ParD": "Parziale D",
+          "exit_delay_seconds": "Tempo di uscita stimato in secondi (0 disattiva il conto alla rovescia)",
           "live_push": "Abilita aggiornamenti in tempo reale (solo By-alarm Plus / SAIG2)"
         }
       }
     },
     "error": {
+      "invalid_seconds": "Inserisci un numero intero di secondi maggiore o uguale a zero.",
       "invalid_modes": "Seleziona una modalità diversa per ogni parziale."
     },
     "abort": {

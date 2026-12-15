@@ -319,6 +319,66 @@ class TestPanels(unittest.TestCase):
         second._handle_coordinator_update()
         self.assertEqual(second.alarm_state, S.ARMED_NIGHT)
 
+    def test_exit_estimate_poll_after_command_and_early_end(self):
+        def snapshot(mode, delay):
+            return status([area(10, "A", mode, "[1]", modes=MODES_DIS_TOT, exit_time=delay)])
+
+        coord, (panel,) = setup(snapshot("Dis", "False"), 10, {"exit_delay_seconds": 90})
+        asyncio.run(panel.async_alarm_arm_away())
+        self.assertNotIn("estimated_exit_end", panel.extra_state_attributes)
+        coord.data = snapshot("Tot", "True")
+        panel._handle_coordinator_update()
+        self.assertEqual(panel.alarm_state, S.ARMING)
+        end = panel.extra_state_attributes["estimated_exit_end"]
+        self.assertAlmostEqual(end, acp.time.time() + 90, delta=2)
+        panel._handle_coordinator_update()
+        self.assertEqual(panel.extra_state_attributes["estimated_exit_end"], end)
+        coord.data = snapshot("Tot", "False")
+        panel._handle_coordinator_update()
+        self.assertNotIn("estimated_exit_end", panel.extra_state_attributes)
+        self.assertEqual(panel.alarm_state, S.ARMED_AWAY)
+
+    def test_live_exit_per_area_and_reconnect(self):
+        def snapshot(delay):
+            return status([area(i, str(i), "Tot", "[1]", exit_time=delay) for i in (10, 11)])
+
+        coord, (a, b) = setup(snapshot("False"), 10, {"exit_delay_seconds": 60})
+        coord.data = snapshot("True")
+        coord.live_exit_starts = {10}
+        for panel in (a, b):
+            panel._handle_coordinator_update()
+        end = a.extra_state_attributes["estimated_exit_end"]
+        self.assertNotIn("estimated_exit_end", b.extra_state_attributes)
+        a._handle_coordinator_update()
+        self.assertEqual(a.extra_state_attributes["estimated_exit_end"], end)
+        coord.client = types.SimpleNamespace(ws_sessions=2)
+        a._handle_coordinator_update()
+        self.assertNotIn("estimated_exit_end", a.extra_state_attributes)
+        self.assertEqual(a.alarm_state, S.ARMING)
+
+    def test_split_exit_events_and_disarm(self):
+        for first in ("buzzer", "mode"):
+            coord, (panel,) = setup(status([area(10, "A", "Dis", "[1]")]), 10,
+                                    {"exit_delay_seconds": 60})
+            def update(mode, buzzer, live):
+                coord.live_exit_starts = {10} if live else set()
+                coord.data = status([area(10, "A", mode, "[1]", exit_time=str(buzzer))])
+                panel._handle_coordinator_update()
+                return panel.extra_state_attributes
+
+            attrs = update("Dis" if first == "buzzer" else "Tot", first == "buzzer", first == "buzzer")
+            self.assertNotIn("estimated_exit_end", attrs)
+            self.assertIn("estimated_exit_end", update("Tot", True, first == "mode"))
+            self.assertNotIn("estimated_exit_end", update("Dis", True, False))
+            self.assertNotIn("estimated_exit_end", update("Tot", True, False))
+
+    def test_exit_reload_disabled_or_instant_partial(self):
+        for mode, delay, seconds in (("Tot", "True", 60), ("Tot", "True", 0), ("ParA", "False", 60)):
+            coord, (panel,) = setup(status([area(10, "A", mode, "[1]", exit_time=delay)]),
+                                    10, {"exit_delay_seconds": seconds})
+            panel._handle_coordinator_update()
+            self.assertNotIn("estimated_exit_end", panel.extra_state_attributes)
+
     def test_partial_a_state_priority(self):
         for kwargs, expected in (({"exit_time": "True"}, S.ARMING), ({"area_status": "[Burglar]"}, S.TRIGGERED)):
             _, (panel,) = setup(status([area(21001, "A", "ParA", "[1]", **kwargs)]), 21001)

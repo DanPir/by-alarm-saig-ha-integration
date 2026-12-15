@@ -326,6 +326,26 @@ For **original SAIG** gateways, the mapping remains fixed:
 | Interno | Armed Home |
 | Parziale | Armed Night |
 
+## Estimated exit countdown on By-alarm Plus
+
+In the integration's **Configure** dialog, set **Estimated exit delay in
+seconds** to the duration configured on your panel. The setting applies to
+all areas. The default of **0** disables the countdown. It does not change
+the panel's timing.
+
+The custom `byalarm-card` shows an estimated time such as **≈ 1:15** during
+the exit phase. Each area tracks its own start. Live updates can capture
+starts from other devices. With polling alone, an arming command from Home
+Assistant supplies the start time if the panel confirms the exit phase
+while the command is pending. A session change or a missed start leaves
+the panel state visible without an estimate.
+
+The card uses `estimated_exit_end` (Unix seconds) and the browser clock.
+It stops counting when the panel reports an early end or disarm. At zero
+the estimate disappears, even if the panel still reports `arming`. Always
+use the panel state to confirm arming. Instant partials show no countdown.
+No extra polling or per-second Home Assistant state updates are required.
+
 ## Real-time updates on By-alarm Plus
 
 Real-time updates are off by default, including after an upgrade. To opt in,

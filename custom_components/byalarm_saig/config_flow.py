@@ -18,6 +18,7 @@ from .const import (
     CONF_DEVICE_PASSWORD,
     CONF_DUID,
     CONF_LIVE_PUSH,
+    CONF_EXIT_SECONDS,
     DEFAULT_LIVE_PUSH,
     CONF_SOURCE_UID,
     CONF_USERUID,
@@ -183,14 +184,18 @@ class ByAlarmOptionsFlow(config_entries.OptionsFlowWithReload):
         current = entry.options.get(CONF_PARTIAL_MODES, DEFAULT_MODES)
         errors = {}
         if user_input is not None:
-            if set(user_input) != {*partials, CONF_LIVE_PUSH}:
+            if set(user_input) - {CONF_EXIT_SECONDS} != {*partials, CONF_LIVE_PUSH}:
                 return self.async_abort(reason="modes_changed")
+            seconds = user_input.get(CONF_EXIT_SECONDS, entry.options.get(CONF_EXIT_SECONDS, 0))
+            if type(seconds) is not int or seconds < 0:
+                errors[CONF_EXIT_SECONDS] = "invalid_seconds"
             try:
                 mapping = assign_modes(current, {key: user_input[key] for key in partials})
             except ValueError:
                 errors["base"] = "invalid_modes"
-            else:
+            if not errors:
                 options = dict(entry.options)
+                options[CONF_EXIT_SECONDS] = seconds
                 options[CONF_PARTIAL_MODES] = mapping
                 options[CONF_LIVE_PUSH] = user_input[CONF_LIVE_PUSH]
                 return self.async_create_entry(title="", data=options)
@@ -205,6 +210,8 @@ class ByAlarmOptionsFlow(config_entries.OptionsFlowWithReload):
         enabled = (user_input or entry.options).get(CONF_LIVE_PUSH, DEFAULT_LIVE_PUSH)
         fields = {vol.Required(key, default=values[key]): vol.In(choices) for key in partials}
         fields[vol.Required(CONF_LIVE_PUSH, default=enabled)] = bool
+        seconds = (user_input or entry.options).get(CONF_EXIT_SECONDS, 0)
+        fields[vol.Required(CONF_EXIT_SECONDS, default=seconds)] = int
         return self.async_show_form(
             step_id="init",
             data_schema=vol.Schema(fields),
