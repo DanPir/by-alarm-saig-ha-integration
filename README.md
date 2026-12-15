@@ -167,6 +167,8 @@ without a zone count shows `!`. The optional
 exit countdown always comes last. Set `show_zones: false` to hide the
 zone badges and button warnings while keeping the countdown.
 
+![Disarmed By-alarm card with one zone in alarm memory (red) and two open zones (blue)](docs/images/card-badges.png)
+
 ## Optional: bridging to Alarmo
 
 If you use [Alarmo](https://github.com/nielsfaber/alarmo) (a popular
