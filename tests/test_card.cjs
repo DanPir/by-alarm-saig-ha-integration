@@ -143,9 +143,9 @@ test("dialog respects area permissions and partial assignments", () => {
     available_insert_modes: ["Dis", "Tot", "ParA"],
     partial_mode_mapping: { ParA: "armed_night", ParB: "armed_home" },
   }};
-  assert.equal(context.byAlarmModes(panel).join(), "disarmed,armed_away,armed_night");
+  assert.equal(context.byAlarmModes(panel).join(), "disarmed,armed_night,armed_away");
   panel.attributes.partial_mode_mapping.ParA = "armed_home";
-  assert.equal(context.byAlarmModes(panel).join(), "disarmed,armed_away,armed_home");
+  assert.equal(context.byAlarmModes(panel).join(), "disarmed,armed_home,armed_away");
   panel.state = "arming";
   assert.equal(context.byAlarmModes(panel).join(), "disarmed");
   panel.attributes.available_insert_modes = ["Tot"];
@@ -153,6 +153,16 @@ test("dialog respects area permissions and partial assignments", () => {
   panel.state = "disarmed";
   panel.attributes.code_format = "number";
   assert.equal(context.byAlarmModes(panel).length, 0);
+});
+
+test("dialog orders partials by letter between Disarm and Away", () => {
+  const panel = { state: "disarmed", attributes: {
+    available_insert_modes: ["Tot", "ParD", "ParB", "Dis", "ParC", "ParA"],
+    partial_mode_mapping: { ParD: "armed_home", ParB: "armed_night",
+      ParC: "armed_custom_bypass", ParA: "armed_vacation" },
+  }};
+  assert.equal(context.byAlarmModes(panel).join(),
+    "disarmed,armed_vacation,armed_night,armed_custom_bypass,armed_home,armed_away");
 });
 
 test("shield follows memory, open zones, exclusions and then panel state", () => {

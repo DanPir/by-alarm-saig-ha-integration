@@ -316,12 +316,12 @@ function byAlarmModes(panel) {
   const modes = [];
   if (allowed.has("Dis")) modes.push("disarmed");
   if (panel.state !== "disarmed") return modes;
-  if (allowed.has("Tot")) modes.push("armed_away");
   for (const key of ["ParA", "ParB", "ParC", "ParD"]) {
     const mode = a.partial_mode_mapping?.[key];
     if (allowed.has(key) && mode?.startsWith("armed_") && Object.hasOwn(alarmActions, mode))
       modes.push(mode);
   }
+  if (allowed.has("Tot")) modes.push("armed_away");
   return [...new Set(modes)];
 }
 
