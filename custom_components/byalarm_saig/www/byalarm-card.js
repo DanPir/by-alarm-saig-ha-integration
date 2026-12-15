@@ -249,10 +249,10 @@ class ByAlarmCard extends HTMLElement {
   }
 }
 
-customElements.define("byalarm-card", ByAlarmCard);
+if (!customElements.get?.("byalarm-card")) customElements.define("byalarm-card", ByAlarmCard);
 
 window.customCards = window.customCards || [];
-window.customCards.push({
+if (!window.customCards.some(card => card.type === "byalarm-card")) window.customCards.push({
   type: "byalarm-card",
   name: "Vimar By-alarm Card",
   description: "Card nativa Home Assistant con tooltip personalizzati e zone aperte",
@@ -325,7 +325,7 @@ function byAlarmModes(panel) {
   return [...new Set(modes)];
 }
 
-function openByAlarmDialog(root, id, source) {
+function openByAlarmDialog(root, id, openNative) {
   const host = document.createElement("div");
   const shadow = host.attachShadow({ mode: "open" });
   // Static markup only. All gateway-provided strings go through textContent.
@@ -384,9 +384,7 @@ function openByAlarmDialog(root, id, source) {
   const native = () => {
     dialog.close();
     cleanup();
-    (source?.isConnected ? source : root).dispatchEvent(new CustomEvent("hass-more-info", {
-      bubbles:true, composed:true, detail:{entityId:id, byalarmNative:true},
-    }));
+    openNative();
   };
   function render() {
     const hass = root.hass;
@@ -492,19 +490,51 @@ function openByAlarmDialog(root, id, source) {
   return dialog;
 }
 
-let byAlarmDialog;
-window.addEventListener?.("hass-more-info", event => {
+function byAlarmDialogTarget(event) {
   const detail = event.detail;
-  if (!detail?.entityId || detail.byalarmNative || detail.view || event.defaultPrevented) return;
+  if (!detail || event.defaultPrevented || detail.byalarmNative) return;
+  const direct = event.type === "show-dialog";
+  if (direct && detail.dialogTag !== "ha-more-info-dialog") return;
+  const params = direct ? detail.dialogParams : detail;
+  if (!params?.entityId || params.byalarmNative || params.fromUrl) return;
+  if ((params.view ?? params.tab ?? "info") !== "info") return;
+  return params.entityId;
+}
+
+let byAlarmDialog, openingNative = false;
+function handleByAlarmDialog(event) {
+  if (openingNative) return;
+  const id = byAlarmDialogTarget(event);
+  if (!id) return;
   const root = document.querySelector("home-assistant");
-  if (!byAlarmPanel(root?.hass, detail.entityId)) return;
+  if (!byAlarmPanel(root?.hass, id)) return;
+  const source = event.composedPath()[0];
+  const { type, detail } = event;
+  const openNative = () => {
+    openingNative = true;
+    try {
+      (source?.isConnected ? source : root).dispatchEvent(new CustomEvent(type, {
+        bubbles:true, composed:true, cancelable:true, detail:{...detail, byalarmNative:true},
+      }));
+    } finally {
+      openingNative = false;
+    }
+  };
   try {
     const previous = byAlarmDialog;
-    byAlarmDialog = openByAlarmDialog(root, detail.entityId, event.composedPath()[0]);
+    byAlarmDialog = openByAlarmDialog(root, id, openNative);
     previous?.close();
     event.stopImmediatePropagation();
     event.preventDefault();
   } catch (error) {
     console.warn("By-alarm dialog unavailable, using native dialog", error);
   }
-}, true);
+}
+
+// Lovelace and the global frontend may load different revisions during an upgrade.
+const dialogHandler = Symbol.for("byalarm_saig.moreInfo");
+for (const type of ["hass-more-info", "show-dialog"]) {
+  if (window[dialogHandler]) window.removeEventListener(type, window[dialogHandler], true);
+  window.addEventListener?.(type, handleByAlarmDialog, true);
+}
+window[dialogHandler] = handleByAlarmDialog;

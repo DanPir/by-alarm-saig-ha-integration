@@ -16,6 +16,20 @@ const context = {
 vm.runInNewContext(fs.readFileSync(path.join(__dirname,
   "../custom_components/byalarm_saig/www/byalarm-card.js"), "utf8"), context);
 
+test("device controls and dashboard use the same dialog, preserving other views", () => {
+  const entityId = "alarm_control_panel.demo";
+  const target = (detail, type = "hass-more-info") => context.byAlarmDialogTarget({ detail, type });
+  assert.equal(target({ entityId }), entityId);
+  assert.equal(target({ entityId, view: "info" }), entityId);
+  const dialog = { dialogTag: "ha-more-info-dialog", dialogParams: { entityId, view: "info" } };
+  assert.equal(target(dialog, "show-dialog"), entityId);
+  assert.equal(target({ ...dialog, byalarmNative: true }, "show-dialog"), undefined);
+  assert.equal(target({ ...dialog, dialogTag: "other-dialog" }, "show-dialog"), undefined);
+  assert.equal(target({ entityId, view: "settings" }), undefined);
+  assert.equal(target({ entityId, tab: "history" }), undefined);
+  assert.equal(target({ entityId, fromUrl: true }), undefined);
+});
+
 test("extended dialog only accepts enabled, available alarm panels", () => {
   const id = "alarm_control_panel.test";
   const panel = { state: "disarmed", attributes: {} };

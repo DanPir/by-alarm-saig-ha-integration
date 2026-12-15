@@ -17,6 +17,7 @@ from .const import (
     CONF_AREA_IDSF,
     CONF_DEVICE_PASSWORD,
     CONF_DUID,
+    CONF_EXTENDED_DIALOG,
     CONF_LIVE_PUSH,
     DEFAULT_LIVE_PUSH,
     CONF_SOURCE_UID,
@@ -32,18 +33,17 @@ _LOGGER = logging.getLogger(__name__)
 PLATFORMS: list[Platform] = [Platform.ALARM_CONTROL_PANEL, Platform.BINARY_SENSOR, Platform.SENSOR]
 
 CARD_URL_PATH = "/byalarm_saig/byalarm-card.js"
-_card_registered = False
+_CARD_RESOURCE = f"{DOMAIN}_card_resource"
 
 
-async def _async_register_card(hass: HomeAssistant) -> None:
+async def _async_register_card(hass: HomeAssistant) -> str:
     """Serve la card Lovelace custom e la registra come risorsa frontend.
 
     Fatto una sola volta per l'intera istanza (non per ogni config entry),
     cosi' funziona correttamente anche con piu' gateway configurati.
     """
-    global _card_registered
-    if _card_registered:
-        return
+    if _CARD_RESOURCE in hass.data:
+        return hass.data[_CARD_RESOURCE]
 
     www_dir = Path(__file__).parent / "www"
     await hass.http.async_register_static_paths(
@@ -75,7 +75,8 @@ async def _async_register_card(hass: HomeAssistant) -> None:
 
         hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STARTED, _on_started)
 
-    _card_registered = True
+    hass.data[_CARD_RESOURCE] = resource_url
+    return resource_url
 
 
 async def _async_ensure_lovelace_resource(hass: HomeAssistant, resource_url: str) -> None:
@@ -113,7 +114,15 @@ async def _async_ensure_lovelace_resource(hass: HomeAssistant, resource_url: str
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Configura l'integrazione a partire da una config entry."""
-    await _async_register_card(hass)
+    resource_url = await _async_register_card(hass)
+    if entry.options.get(CONF_EXTENDED_DIALOG):
+        # Device settings can be the first page loaded, before Lovelace runs.
+        try:
+            from homeassistant.components.frontend import add_extra_js_url
+
+            add_extra_js_url(hass, resource_url)
+        except (ImportError, AttributeError) as err:
+            _LOGGER.warning("Extended dialog available only through Lovelace: %s", err)
 
     data = entry.data
 

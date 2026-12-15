@@ -357,9 +357,11 @@ controls, alarm memory, open zones and excluded zones. The lists are read-only.
 An excluded zone may also be open. Choose **Open native panel** for the
 standard Home Assistant dialog, including history and settings.
 
-This works on dashboards that load the By-alarm resource and dispatch
-the standard `hass-more-info` event. Views that open dialogs directly can
-still show the native panel. Frontend changes may affect interception.
+When enabled, the integration also registers the module outside Lovelace.
+Reload the frontend before testing a direct link to the device page.
+The module handles `hass-more-info` and `show-dialog` for the standard
+entity info view. Settings, history and views that bypass these events
+continue to use the native panel. Frontend changes may affect interception.
 
 ## Real-time updates on By-alarm Plus
 
