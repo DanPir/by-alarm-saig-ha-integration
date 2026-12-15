@@ -251,6 +251,14 @@ class TestCommunicatorBattery(unittest.TestCase):
         self.assertEqual(self.discover([{"sstype": "SS_Service_Saig"}, self.communicator("95")]), [])
         self.assertEqual(self.discover(plus() + [self.communicator("95", None)]), [])
 
+    def test_identity_survives_reordered_discovery_and_poll(self):
+        first, second = self.discover(plus() + [self.communicator("100"), self.communicator(0, 43)])
+        reordered = [self.communicator("80", 43), self.communicator("0")] + plus()
+        first.coordinator.data = status(reordered)
+        self.assertEqual((first.native_value, second.native_value), (0, 80))
+        by_id = {entity._attr_unique_id: entity.native_value for entity in self.discover(reordered)}
+        self.assertEqual(by_id, {first._attr_unique_id: 0, second._attr_unique_id: 80})
+
     def test_metadata_and_independent_readings(self):
         first, second = self.discover([self.communicator("95"), self.communicator(0, 43)] + plus())
         self.assertEqual((first.native_value, second.native_value), (95, 0))
