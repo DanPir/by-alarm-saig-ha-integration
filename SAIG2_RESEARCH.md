@@ -54,11 +54,23 @@ Keep communicator readings, panel battery faults and the aggregate
 SomeDeviceBatteryLow indication distinct. A general fault indication
 does not identify a specific device or provide a battery percentage.
 
-## Alarm memory
+## M5 — Alarm memory
 
 The observed SAIG2 discovery advertised `SFE_Cmd_MemResetAll` on
-`SS_SaiPlant_All_Saig2`. Its scope, payload and required permissions are
-unconfirmed. Keep the dialog read-only until these are verified.
+`SS_SaiPlant_All_Saig2`. Its empty discovery value and missing flags were
+identical before and after a manual reset. Neither establishes the request
+payload, affected areas or authorization. Keep reset controls out of the
+dialog until the operation is verified.
+
+By-alarm Plus Manager manual (English, p. 35) associates **System recovery**
+with clearing alarm memories. In VIEW, a profile with this permission
+succeeded and one without it failed. Other permissions also differed.
+The test does not establish that this permission alone is sufficient.
+
+After a manual reset in VIEW, the area memory, zone memory and last alarm
+counts all returned to zero. Push counters increased for AreaStatus,
+AlarmInfo and ZoneAlarm without another Insert event. These counters do
+not reveal the order of delivery or the command sent by VIEW.
 
 The downloaded `data.alarm_memory` summary separates current area and
 zone memory from areas listing a previous alarm. Compare fresh snapshots
@@ -66,6 +78,14 @@ before and after a normal reset in VIEW. No names, identifiers or raw
 command values are included. An empty `reset_all_descriptors` list means
 that discovery did not advertise the command in the global block.
 Missing flags give no information about authorization.
+
+## M7 — Event log discovery
+
+The same manual describes **View entire log** for keypad access. Whether
+the gateway provides historical events to an authorized client remains
+unknown. Check for a documented read interface before changing permissions.
+Keep live status, alarm memory and historical events separate. Do not infer
+who changed the alarm state from timing alone.
 
 ## Follow-up work
 
