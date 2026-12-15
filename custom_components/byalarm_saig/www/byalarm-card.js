@@ -135,7 +135,14 @@ class ByAlarmCard extends HTMLElement {
    * retry di _schedulePatch).
    */
   _applyPatches() {
-    return this._patchOptions();
+    const ready = this._patchOptions();
+    const panel = this._hass?.states[this._config.entity];
+    if (!this._innerCard || !panel) return ready;
+    const icon = this._deepQueryAll(this._innerCard, "ha-state-icon")[0] ||
+      this._deepQueryAll(this._innerCard, "ha-tile-icon")[0];
+    if (!icon) return false;
+    const tone = byAlarmTone(panel.state, byAlarmSummary(panel.attributes));
+    return paintByAlarmShield(icon, tone) && ready;
   }
 
   /**
@@ -293,11 +300,48 @@ const alarmTones = { memory: "#d32f2f", opened: "#1565c0", excluded: "#8e44c5" }
 
 function byAlarmTone(state, data) {
   if (state === "triggered" || data.active) return alarmTones.memory;
+  if (data.opened.length && data.excluded.length) return "split";
   if (data.opened.length) return alarmTones.opened;
   if (data.excluded.length) return alarmTones.excluded;
-  if (state === "disarmed") return "#9e9e9e";
+  if (["disarmed", "unknown", "unavailable"].includes(state)) return "#9e9e9e";
   if (state.startsWith("armed_")) return "#43a047";
   return "#ef9a16";
+}
+
+// Keep HA's actual shield path (including the moon for Night). A CSS color
+// cannot contain a gradient, so put the paint server in the same SVG tree.
+let shieldSerial = 0;
+function paintByAlarmShield(icon, tone) {
+  const color = tone === "split" ? alarmTones.opened : tone;
+  icon.style.setProperty("color", color, "important");
+  let node = icon;
+  while (node) {
+    const root = node.shadowRoot || node;
+    const svg = root.querySelector("svg");
+    if (svg) {
+      const paths = svg.querySelectorAll('path:not([fill="none"])');
+      if (!paths.length) return false;
+      let gradient = svg.querySelector("linearGradient[data-byalarm]");
+      if (tone === "split" && !gradient) {
+        gradient = document.createElementNS(svg.namespaceURI, "linearGradient");
+        gradient.id = "byalarm-shield-" + ++shieldSerial;
+        gradient.setAttribute("data-byalarm", "");
+        for (const fill of [alarmTones.opened, alarmTones.excluded]) {
+          const stop = document.createElementNS(svg.namespaceURI, "stop");
+          stop.setAttribute("offset", "50%");
+          stop.setAttribute("stop-color", fill);
+          gradient.appendChild(stop);
+        }
+        svg.appendChild(gradient);
+      }
+      if (tone !== "split") gradient?.remove();
+      const fill = tone === "split" ? "url(#" + gradient.id + ")" : color;
+      for (const path of paths) path.style.setProperty("fill", fill, "important");
+      return true;
+    }
+    node = root.querySelector("ha-state-icon, ha-icon, ha-svg-icon");
+  }
+  return false;
 }
 
 const alarmActions = {
@@ -345,7 +389,7 @@ function openByAlarmDialog(root, id, openNative) {
       #close { font-size:26px; width:44px; color:inherit }
       #status { text-align:center; font-size:23px; margin:10px 0 }
       #ring { margin:12px auto; width:116px; height:116px; border-radius:50%; display:grid;
-        place-items:center; background:conic-gradient(var(--accent) var(--progress,0%),var(--divider-color) 0) }
+        place-items:center; background:conic-gradient(transparent var(--progress,0%),var(--divider-color) 0),var(--track) }
       #center { display:grid; place-content:center; justify-items:center; width:104px; height:104px;
         border-radius:50%; background:var(--card-background-color); font-size:21px;
         font-variant-numeric:tabular-nums }
@@ -430,7 +474,13 @@ function openByAlarmDialog(root, id, openNative) {
     const text = clock?.text || "";
     if ($("#time").textContent !== text) $("#time").textContent = text;
     $("#ring").style.setProperty("--progress", clock ? clock.progress * 100 + "%" : "100%");
-    if (panel === last && language === hass.language) return;
+    const data = byAlarmSummary(a);
+    const tone = byAlarmTone(panel.state, data);
+    const shield = $("#center ha-icon");
+    if (panel === last && language === hass.language) {
+      paintByAlarmShield(shield, tone);
+      return;
+    }
     last = panel;
     language = hass.language;
     $("#name").textContent = a.friendly_name || id;
@@ -439,10 +489,11 @@ function openByAlarmDialog(root, id, openNative) {
     $("#status").textContent = hass.formatEntityState?.(panel) || panel.state;
     const alarm = panel.state === "triggered";
     const busy = ["arming", "disarming", "pending"].includes(panel.state);
-    const data = byAlarmSummary(a);
-    $("#ring").style.setProperty("--accent", byAlarmTone(panel.state, data));
-    $("#center ha-icon").icon = alarm ? "mdi:shield-alert" : panel.state === "disarmed" ?
+    $("#ring").style.setProperty("--track", tone === "split"
+      ? `linear-gradient(to right, ${alarmTones.opened} 50%, ${alarmTones.excluded} 50%)` : tone);
+    shield.icon = alarm ? "mdi:shield-alert" : panel.state === "disarmed" ?
       "mdi:shield-off-outline" : busy ? "mdi:shield-half-full" : "mdi:shield-check";
+    paintByAlarmShield(shield, tone);
     const summary = $("#summary");
     summary.replaceChildren();
     function row(title, names, active, icon, tone, empty, ink = "#fff") {

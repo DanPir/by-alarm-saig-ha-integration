@@ -187,7 +187,10 @@ test("shield follows memory, open zones, exclusions and then panel state", () =>
   data.excluded.push("A");
   assert.equal(color(), "#8e44c5");
   data.opened.push("B");
-  assert.equal(color(), "#1565c0");
+  assert.equal(color(), "split");
+  assert.equal(context.byAlarmTone("armed_night", data), "split");
+  assert.equal(context.byAlarmTone("triggered", data), "#d32f2f");
+  assert.equal(context.byAlarmTone("disarmed", { ...data, excluded: [] }), "#1565c0");
   data.active = true;
   assert.equal(color(), "#d32f2f");
   assert.equal(context.byAlarmTone("armed_away", data), "#d32f2f");
