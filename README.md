@@ -408,10 +408,13 @@ controls, alarm memory, open zones and excluded zones. The lists are read-only.
 An excluded zone may also be open. Choose **Open native panel** for the
 standard Home Assistant dialog, including history and settings.
 
-<img src="docs/images/extended-alarm-memory.png" alt="Disarmed panel with a red shield and one zone listed under Alarm memory" width="360">
+| Arming with exit countdown | Disarmed with alarm memory |
+| --- | --- |
+| <img src="docs/images/extended-arming.png" alt="Arming with an estimated 1 minute and 57 seconds remaining" width="360"> | <img src="docs/images/extended-alarm-memory.png" alt="Disarmed panel with a red shield and one zone listed under Alarm memory" width="360"> |
 
-The panel is **disarmed** in this example. The red shield highlights a
-stored alarm. The **Alarm memory** row identifies the affected zone.
+The orange ring on the left shows the estimated exit countdown. On the
+right, the panel is **disarmed** and the red shield highlights a stored
+alarm. The **Alarm memory** row identifies the affected zone.
 Open zones appear in blue and excluded zones in purple. When both are
 present, the shield is split between blue and purple. An active alarm
 or stored alarm takes priority and turns the whole shield red.
