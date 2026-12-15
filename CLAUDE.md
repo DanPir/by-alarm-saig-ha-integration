@@ -244,7 +244,7 @@ poi user se l'attach viene rifiutato).
     ancora aperta (da chiudere/ringraziare).
 13. [FATTO in parte] v0.9.7 installata su HA (2026.11.0) e verificata
     il 2026-11-04 sulla SAIG: un solo pannello, stesso entity_id e
-    unique_id (`A32250FBB01025_area_21001`), 27 binary_sensor come prima,
+    unique_id (`<duid>_area_21001`), 27 binary_sensor come prima,
     nuovi attributi `id_area`/`zone_ultimo_allarme`, card registrata senza
     errori, tooltip corretti e risorsa Lovelace aggiornata da sola a
     `?v=0.9.7`. NON verificato dentro HA: il reauth
