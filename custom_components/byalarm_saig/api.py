@@ -192,11 +192,11 @@ def _memory_reset_descriptor(element: dict) -> dict:
     elif isinstance(value, str):
         kind = "empty_string" if not value.strip() else "string"
     flags = {}
-    for key in ("enabled", "allowed", "writable", "readOnly", "authorized"):
+    for key in ("enable", "enabled", "allowed", "writable", "readOnly", "authorized"):
         flag = parse_gateway_bool(element.get(key))
         if flag is not None:
             flags[key] = flag
-    return {"value_kind": kind, "flags": flags}
+    return {"value_kind": kind, "flags": flags, "enable_present": "enable" in element}
 
 
 def _battery_percentage(value: object) -> int | None:

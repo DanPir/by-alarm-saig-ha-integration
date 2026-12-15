@@ -62,6 +62,12 @@ identical before and after a manual reset. Neither establishes the request
 payload, affected areas or authorization. Keep reset controls out of the
 dialog until the operation is verified.
 
+The SystemFunction 1.9.1 changelog (entry 1.4.9) mentions an `enable`
+tag for this command. Earlier diagnostics checked only `enabled` among
+these two spellings. Check `enable_present` alongside `flags.enable` to
+distinguish a missing field from an unrecognized value. The specification
+tag may be static metadata rather than a per-user permission.
+
 By-alarm Plus Manager manual (English, p. 35) associates **System recovery**
 with clearing alarm memories. In VIEW, a profile with this permission
 succeeded and one without it failed. Other permissions also differed.

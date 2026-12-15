@@ -73,7 +73,8 @@ class ObservationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(report["alarm_memory"], {
             "last_update_success": True, "areas_with_memory": 1, "zones_with_memory": 1,
             "areas_with_last_alarm": 1,
-            "reset_all_descriptors": [{"value_kind": "string", "flags": {"allowed": False}}],
+            "reset_all_descriptors": [{"value_kind": "string", "flags": {"allowed": False},
+                                       "enable_present": False}],
         })
         blocks[0]["elements"].pop()
         blocks[1]["elements"][0]["value"] = "[]"
@@ -84,6 +85,14 @@ class ObservationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(summary["zones_with_memory"], 0)
         self.assertEqual(summary["areas_with_memory"], 0)
         self.assertEqual(summary["areas_with_last_alarm"], 1)
+
+    def test_reset_enable_distinguishes_absent_false_and_unrecognized(self):
+        for value, expected in ((False, False), ("True", True), ("False", False),
+                                (True, True), ("private-canary", None), (None, None)):
+            descriptor = api._memory_reset_descriptor({"enable": value, "value": ""})
+            self.assertTrue(descriptor["enable_present"])
+            self.assertEqual(descriptor["flags"], {} if expected is None else {"enable": expected})
+            self.assertNotIn("private-canary", json.dumps(descriptor))
 
     async def test_timeout_and_late_reply(self):
         self.client._writer = types.SimpleNamespace(write=Mock(), drain=AsyncMock())
