@@ -6,13 +6,44 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 let Card;
-vm.runInNewContext(fs.readFileSync(path.join(__dirname,
-  "../custom_components/byalarm_saig/www/byalarm-card.js"), "utf8"), {
+const context = {
   HTMLElement: class {},
   window: {},
   clearTimeout, setTimeout, Date,
   customElements: { define: (_, ctor) => { Card = ctor; } },
   document: { createElement: () => ({ tagName: "HA-ICON", style: {} }) },
+};
+vm.runInNewContext(fs.readFileSync(path.join(__dirname,
+  "../custom_components/byalarm_saig/www/byalarm-card.js"), "utf8"), context);
+
+test("extended dialog only accepts enabled, available alarm panels", () => {
+  const id = "alarm_control_panel.test";
+  const panel = { state: "disarmed", attributes: {} };
+  const hass = { states: { [id]: panel, "sensor.demo": panel } };
+  assert.equal(context.byAlarmPanel(hass, id), undefined);
+  panel.attributes.byalarm_extended_dialog = true;
+  assert.equal(context.byAlarmPanel(hass, id), panel);
+  assert.equal(context.byAlarmPanel(hass, "sensor.demo"), undefined);
+  panel.state = "unavailable";
+  assert.equal(context.byAlarmPanel(hass, id), undefined);
+});
+
+test("open and excluded lists can overlap, previous alarm is separate from memory", () => {
+  const data = context.byAlarmSummary({ zone_aperte: ["A", "B"], zone_escluse: ["B"],
+    zone_ultimo_allarme: ["C"], allarme_in_memoria: false });
+  assert.equal(data.active, false);
+  assert.equal(data.memory.length, 0);
+  assert.equal(data.opened.length, 2);
+  assert.equal(data.excluded[0], "B");
+  assert.equal(context.byAlarmSummary({ allarme_in_memoria: true }).active, true);
+});
+
+test("progress uses configured duration and stops when the exit signal clears", () => {
+  const panel = { state: "arming", attributes: { tempo_di_uscita: true,
+    estimated_exit_end: 200, estimated_exit_duration: 90 } };
+  assert.equal(context.byAlarmCountdown(panel, 155).progress, 0.5);
+  panel.attributes.tempo_di_uscita = false;
+  assert.equal(context.byAlarmCountdown(panel, 156), undefined);
 });
 
 function fixture(config = {}) {

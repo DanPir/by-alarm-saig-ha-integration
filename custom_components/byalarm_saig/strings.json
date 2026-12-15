@@ -21,6 +21,7 @@
           "ParC": "Parziale C",
           "ParD": "Parziale D",
           "exit_delay_seconds": "Tempo di uscita stimato in secondi (0 disattiva il conto alla rovescia)",
+          "extended_dialog": "Usa il pannello esteso By-alarm al posto di Altre informazioni (sperimentale)",
           "live_push": "Abilita aggiornamenti in tempo reale (solo By-alarm Plus / SAIG2)"
         }
       }

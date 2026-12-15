@@ -100,20 +100,16 @@ class ByAlarmCard extends HTMLElement {
     clearTimeout(this._clockTimer);
     if (!this._clock || !this.isConnected) return;
     const panel = this._hass?.states[this._config.entity];
-    const end = panel?.attributes.estimated_exit_end;
-    const remaining = end * 1000 - Date.now();
-    if (panel?.state !== "arming" || panel.attributes.tempo_di_uscita !== true ||
-        !Number.isFinite(end) || remaining <= 0) {
+    const clock = panel && byAlarmCountdown(panel, Date.now() / 1000);
+    if (!clock) {
       this._clock.hidden = true;
       return;
     }
-    const seconds = Math.ceil(remaining / 1000);
-    const text = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
-    this._clock.textContent = `≈ ${text}`;
+    this._clock.textContent = clock.text;
     const label = this._hass.language?.startsWith("it") ? "Tempo di uscita stimato" : "Estimated exit time";
-    this._clock.setAttribute("aria-label", `${label} ${text}`);
+    this._clock.setAttribute("aria-label", `${label} ${clock.text}`);
     this._clock.hidden = false;
-    this._clockTimer = setTimeout(() => this._updateClock(), remaining - (seconds - 1) * 1000);
+    this._clockTimer = setTimeout(() => this._updateClock(), clock.nextTick);
   }
 
   set hass(hass) {
@@ -261,3 +257,192 @@ window.customCards.push({
   name: "Vimar By-alarm Card",
   description: "Card nativa Home Assistant con tooltip personalizzati e zone aperte",
 });
+
+// Opt-in Lovelace enhancement. Leave unrecognized events to the HA frontend.
+function byAlarmPanel(hass, id) {
+  if (typeof id !== "string" || !id.startsWith("alarm_control_panel.")) return;
+  const panel = hass?.states?.[id];
+  if (panel?.attributes?.byalarm_extended_dialog === true &&
+      !["unknown", "unavailable"].includes(panel.state)) return panel;
+}
+
+function byAlarmSummary(attrs) {
+  const names = value => Array.isArray(value) ? value.filter(v => typeof v === "string") : [];
+  const memory = names(attrs.zone_in_memoria);
+  return {
+    active: attrs.allarme_in_memoria === true || memory.length > 0,
+    memory,
+    last: names(attrs.zone_ultimo_allarme),
+    opened: names(attrs.zone_aperte),
+    excluded: names(attrs.zone_escluse),
+  };
+}
+
+function byAlarmCountdown(panel, now) {
+  const { estimated_exit_end: end, estimated_exit_duration: duration, tempo_di_uscita: exit } = panel.attributes;
+  if (panel.state !== "arming" || exit !== true || !Number.isFinite(end) || end <= now) return;
+  const seconds = Math.ceil(end - now);
+  return {
+    nextTick: Math.ceil((end - now - seconds + 1) * 1000),
+    text: `≈ ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`,
+    progress: duration > 0 ? Math.min(1, (end - now) / duration) : 0,
+  };
+}
+
+function openByAlarmDialog(root, id, source) {
+  const host = document.createElement("div");
+  const shadow = host.attachShadow({ mode: "open" });
+  // Static markup only. All gateway-provided strings go through textContent.
+  shadow.innerHTML = `
+    <style>
+      dialog { width:min(440px,94vw); max-width:94vw; max-height:88dvh; box-sizing:border-box;
+        border:0; border-radius:24px; padding:20px; color:var(--primary-text-color);
+        background:var(--ha-card-background,var(--card-background-color,#fff));
+        font:var(--ha-font-size-m,14px)/1.45 var(--ha-font-family-body,Roboto,sans-serif);
+        overscroll-behavior:contain; box-shadow:0 12px 48px #0004 }
+      dialog::backdrop { background:#0008 }
+      header,section { display:flex; align-items:center; gap:12px }
+      header strong { flex:1; font-size:19px; overflow-wrap:anywhere }
+      button { cursor:pointer; font:inherit; color:var(--primary-color); background:transparent;
+        border:0; min-height:44px; padding:0 10px; border-radius:12px }
+      button:hover { background:var(--secondary-background-color) }
+      #close { font-size:26px; width:44px; color:inherit }
+      #status { text-align:center; font-size:23px; margin:10px 0 }
+      #ring { margin:12px auto; width:116px; height:116px; border-radius:50%; display:grid;
+        place-items:center; background:conic-gradient(var(--accent) var(--progress,0%),var(--divider-color) 0) }
+      #center { display:grid; place-content:center; justify-items:center; width:104px; height:104px;
+        border-radius:50%; background:var(--card-background-color); font-size:21px;
+        font-variant-numeric:tabular-nums }
+      ha-icon { color:var(--accent); --mdc-icon-size:38px }
+      #controls { margin:16px 0 }
+      section { border-top:1px solid var(--divider-color); padding:12px 0 }
+      section div { flex:1; overflow-wrap:anywhere }
+      section span { color:var(--secondary-text-color); display:block }
+      section b { padding:3px 10px; border-radius:16px; background:var(--secondary-background-color) }
+      section ha-icon { --mdc-icon-size:24px; color:var(--secondary-text-color) }
+      section.active ha-icon { color:var(--tone) }
+      section.active b { background:var(--tone); color:var(--ink) }
+      footer { text-align:end }
+    </style>
+    <dialog aria-labelledby="name">
+      <header><strong id="name"></strong><button id="close" autofocus>×</button></header>
+      <div id="status" role="status"></div>
+      <div id="ring"><div id="center"><ha-icon></ha-icon><div id="time"></div></div></div>
+      <div id="controls"></div><div id="summary"></div>
+      <footer><button id="native"></button></footer>
+    </dialog>`;
+  const $ = sel => shadow.querySelector(sel);
+  const dialog = $("dialog");
+  let timer, tile, last, language;
+  const cleanup = () => {
+    clearInterval(timer);
+    host.remove();
+  };
+  const native = () => {
+    dialog.close();
+    cleanup();
+    (source?.isConnected ? source : root).dispatchEvent(new CustomEvent("hass-more-info", {
+      bubbles:true, composed:true, detail:{entityId:id, byalarmNative:true},
+    }));
+  };
+  function render() {
+    const hass = root.hass;
+    const panel = byAlarmPanel(hass, id);
+    if (!panel) { dialog.close(); return; }
+    const it = hass.language?.startsWith("it");
+    const a = panel.attributes;
+    if (tile && tile.hass !== hass) tile.hass = hass;
+    const clock = byAlarmCountdown(panel, Date.now() / 1000);
+    const text = clock?.text || "";
+    if ($("#time").textContent !== text) $("#time").textContent = text;
+    $("#ring").style.setProperty("--progress", clock ? clock.progress * 100 + "%" : "100%");
+    if (panel === last && language === hass.language) return;
+    last = panel;
+    language = hass.language;
+    $("#name").textContent = a.friendly_name || id;
+    $("#close").ariaLabel = it ? "Chiudi" : "Close";
+    $("#native").textContent = it ? "Apri pannello nativo" : "Open native panel";
+    $("#status").textContent = hass.formatEntityState?.(panel) || panel.state;
+    const alarm = panel.state === "triggered";
+    const busy = ["arming", "disarming", "pending"].includes(panel.state);
+    $("#ring").style.setProperty("--accent", alarm ? "var(--error-color)" :
+      busy ? "var(--warning-color,#ef9a16)" : "var(--primary-color)");
+    $("ha-icon").icon = alarm ? "mdi:shield-alert" : panel.state === "disarmed" ?
+      "mdi:shield-off-outline" : busy ? "mdi:shield-half-full" : "mdi:shield-check";
+    const data = byAlarmSummary(a);
+    const summary = $("#summary");
+    summary.replaceChildren();
+    function row(title, names, active, icon, tone, empty, ink = "#fff") {
+      const section = document.createElement("section");
+      section.innerHTML = "<ha-icon></ha-icon><div><strong></strong><span></span></div><b></b>";
+      section.querySelector("ha-icon").icon = icon;
+      section.style.setProperty("--ink", ink);
+      section.classList.toggle("active", active);
+      section.style.setProperty("--tone", tone);
+      section.querySelector("strong").textContent = title;
+      section.querySelector("span").textContent = names.join(" · ") || empty;
+      section.querySelector("b").textContent = active && !names.length ? "!" : String(names.length);
+      summary.appendChild(section);
+    }
+    const none = it ? "Nessuna" : "None";
+    row(it ? "Memoria allarme" : "Alarm memory", data.memory, data.active, "mdi:alarm-light", "#d32f2f",
+      data.active ? (it ? "Memoria di area" : "Area memory") : none);
+    if (data.active && !data.memory.length && data.last.length) {
+      row(it ? "Ultimo allarme" : "Last alarm", data.last, false, "mdi:history", "", none);
+    }
+    row(it ? "Zone aperte" : "Open zones", data.opened, !!data.opened.length, "mdi:door-open", "#1565c0", none);
+    row(it ? "Zone escluse" : "Excluded zones", data.excluded, !!data.excluded.length, "mdi:shield-off-outline", "#fdd835", none, "#212121");
+  }
+  $("#close").onclick = () => dialog.close();
+  $("#native").onclick = native;
+  dialog.onclose = cleanup;
+  dialog.onclick = event => {
+    if (event.target !== dialog) return;
+    const r = dialog.getBoundingClientRect();
+    if (event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom)
+      dialog.close();
+  };
+  try {
+    document.body.appendChild(host);
+    render();
+    dialog.showModal();
+    timer = setInterval(() => {
+      if (!dialog.open || !host.isConnected || !root.isConnected) return cleanup();
+      try { render(); } catch { native(); }
+    }, 250);
+  } catch (error) {
+    cleanup();
+    throw error;
+  }
+  // Delegate commands, mode permissions and PIN handling to HA's own tile.
+  Promise.resolve().then(async () => {
+    const helpers = await window.loadCardHelpers();
+    const card = await helpers.createCardElement({
+      type:"tile", entity:id, tap_action:{action:"none"}, icon_tap_action:{action:"none"},
+      features:[{type:"alarm-modes"}],
+    });
+    if (!dialog.open) return;
+    if (card.localName === "hui-error-card") throw new Error("Tile unavailable");
+    card.hass = root.hass;
+    tile = card;
+    $("#controls").appendChild(tile);
+  }).catch(() => { if (dialog.open) native(); });
+  return dialog;
+}
+
+let byAlarmDialog;
+window.addEventListener?.("hass-more-info", event => {
+  const detail = event.detail;
+  if (!detail?.entityId || detail.byalarmNative || detail.view || event.defaultPrevented) return;
+  const root = document.querySelector("home-assistant");
+  if (!byAlarmPanel(root?.hass, detail.entityId)) return;
+  try {
+    const previous = byAlarmDialog;
+    byAlarmDialog = openByAlarmDialog(root, detail.entityId, event.composedPath()[0]);
+    previous?.close();
+    event.stopImmediatePropagation();
+    event.preventDefault();
+  } catch (error) {
+    console.warn("By-alarm dialog unavailable, using native dialog", error);
+  }
+}, true);

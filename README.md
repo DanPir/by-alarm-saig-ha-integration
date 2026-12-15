@@ -346,6 +346,21 @@ the estimate disappears, even if the panel still reports `arming`. Always
 use the panel state to confirm arming. Instant partials show no countdown.
 No extra polling or per-second Home Assistant state updates are required.
 
+## Extended By-alarm dialog (experimental, SAIG2)
+
+In **Configure**, enable **Use the extended By-alarm dialog instead of More info**
+to opt in for that gateway. The option is off by default. No extra integration
+or dashboard YAML is required. Reload the dashboard after updating the card.
+
+The dialog shows the estimated exit countdown when available, native alarm
+controls, alarm memory, open zones and excluded zones. The lists are read-only.
+An excluded zone may also be open. Choose **Open native panel** for the
+standard Home Assistant dialog, including history and settings.
+
+This works on dashboards that load the By-alarm resource and dispatch
+the standard `hass-more-info` event. Views that open dialogs directly can
+still show the native panel. Frontend changes may affect interception.
+
 ## Real-time updates on By-alarm Plus
 
 Real-time updates are off by default, including after an upgrade. To opt in,

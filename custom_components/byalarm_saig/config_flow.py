@@ -19,6 +19,7 @@ from .const import (
     CONF_DUID,
     CONF_LIVE_PUSH,
     CONF_EXIT_SECONDS,
+    CONF_EXTENDED_DIALOG,
     DEFAULT_LIVE_PUSH,
     CONF_SOURCE_UID,
     CONF_USERUID,
@@ -184,7 +185,7 @@ class ByAlarmOptionsFlow(config_entries.OptionsFlowWithReload):
         current = entry.options.get(CONF_PARTIAL_MODES, DEFAULT_MODES)
         errors = {}
         if user_input is not None:
-            if set(user_input) - {CONF_EXIT_SECONDS} != {*partials, CONF_LIVE_PUSH}:
+            if set(user_input) - {CONF_EXIT_SECONDS, CONF_EXTENDED_DIALOG} != {*partials, CONF_LIVE_PUSH}:
                 return self.async_abort(reason="modes_changed")
             seconds = user_input.get(CONF_EXIT_SECONDS, entry.options.get(CONF_EXIT_SECONDS, 0))
             if type(seconds) is not int or seconds < 0:
@@ -196,6 +197,9 @@ class ByAlarmOptionsFlow(config_entries.OptionsFlowWithReload):
             if not errors:
                 options = dict(entry.options)
                 options[CONF_EXIT_SECONDS] = seconds
+                options[CONF_EXTENDED_DIALOG] = user_input.get(
+                    CONF_EXTENDED_DIALOG, entry.options.get(CONF_EXTENDED_DIALOG, False)
+                )
                 options[CONF_PARTIAL_MODES] = mapping
                 options[CONF_LIVE_PUSH] = user_input[CONF_LIVE_PUSH]
                 return self.async_create_entry(title="", data=options)
@@ -212,6 +216,8 @@ class ByAlarmOptionsFlow(config_entries.OptionsFlowWithReload):
         fields[vol.Required(CONF_LIVE_PUSH, default=enabled)] = bool
         seconds = (user_input or entry.options).get(CONF_EXIT_SECONDS, 0)
         fields[vol.Required(CONF_EXIT_SECONDS, default=seconds)] = int
+        extended = (user_input or entry.options).get(CONF_EXTENDED_DIALOG, False)
+        fields[vol.Required(CONF_EXTENDED_DIALOG, default=extended)] = bool
         return self.async_show_form(
             step_id="init",
             data_schema=vol.Schema(fields),

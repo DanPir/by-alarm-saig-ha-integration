@@ -46,25 +46,32 @@ class OptionsTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_disabled_by_default_without_partials(self):
         form = await self.flow.async_step_init()
-        self.assertEqual(form["data_schema"], {("live_push", False): bool, ("exit_delay_seconds", 0): int})
+        self.assertEqual(form["data_schema"], {("live_push", False): bool, ("exit_delay_seconds", 0): int, ("extended_dialog", False): bool})
 
     async def test_opt_in_without_partials(self):
         result = await self.flow.async_step_init({"live_push": True})
         self.flow.config_entry.options = result["data"]
         form = await self.flow.async_step_init()
-        self.assertEqual(form["data_schema"], {("live_push", True): bool, ("exit_delay_seconds", 0): int})
+        self.assertEqual(form["data_schema"], {("live_push", True): bool, ("exit_delay_seconds", 0): int, ("extended_dialog", False): bool})
 
     async def test_save_preserves_mapping_and_explicit_choice(self):
         self.status.areas[0].insert_modes["ParA"] = {}
         self.flow.config_entry.options = {"live_push": True, "other": 1}
         form = await self.flow.async_step_init()
         self.assertIn(("live_push", True), form["data_schema"])
-        self.assertEqual(len(form["data_schema"]), 3)
+        self.assertEqual(len(form["data_schema"]), 4)
         result = await self.flow.async_step_init({"ParA": "armed_home", "live_push": False})
         saved = result["data"]
         self.assertFalse(saved["live_push"])
         self.assertEqual(saved["other"], 1)
         self.assertEqual(saved[partials.CONF_PARTIAL_MODES]["ParB"], "armed_night")
+
+    async def test_extended_dialog_independent_from_push(self):
+        for enabled in (True, False):
+            result = await self.flow.async_step_init({"live_push": False, "extended_dialog": enabled})
+            self.flow.config_entry.options = result["data"]
+            form = await self.flow.async_step_init()
+            self.assertIn(("extended_dialog", enabled), form["data_schema"])
 
     async def test_exit_seconds(self):
         for value in (-1, True, 1.5):
@@ -86,7 +93,7 @@ class OptionsTests(unittest.IsolatedAsyncioTestCase):
     def test_translations(self):
         for path in ("strings.json", "translations/it.json", "translations/en.json"):
             options = json.loads((Path(PKG) / path).read_bytes())["options"]
-            self.assertEqual(set(options["step"]["init"]["data"]), {*partials.DEFAULT_MODES, "live_push", "exit_delay_seconds"})
+            self.assertEqual(set(options["step"]["init"]["data"]), {*partials.DEFAULT_MODES, "live_push", "exit_delay_seconds", "extended_dialog"})
             self.assertIn("not_saig2", options["abort"])
 
 

@@ -17,7 +17,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .api import AREA_STATE_MEMORY, ZONE_ALARM_MEMORY, AreaStatus, ByAlarmError
-from .const import CONF_DUID, CONF_EXIT_SECONDS, CONFIRM_TIMEOUT, DOMAIN
+from .const import CONF_DUID, CONF_EXIT_SECONDS, CONF_EXTENDED_DIALOG, CONFIRM_TIMEOUT, DOMAIN
 from .coordinator import ByAlarmCoordinator
 from .partial_modes import CONF_PARTIAL_MODES, DEFAULT_MODES
 
@@ -200,6 +200,10 @@ class ByAlarmPanel(CoordinatorEntity[ByAlarmCoordinator], AlarmControlPanelEntit
             attrs["zone_in_memoria"] = in_memoria
             attrs["stato_area"] = area.area_states  # "Burglar" (intrusione), "Technical" (tecnico), "Memory"
             attrs["tempo_di_uscita"] = area.exit_time
+            if self._entry.options.get(CONF_EXTENDED_DIALOG) is True:
+                attrs["byalarm_extended_dialog"] = True
+                if self._exit_seconds:
+                    attrs["estimated_exit_duration"] = self._exit_seconds
             if (area.exit_time and self.alarm_state == AlarmControlPanelState.ARMING
                     and self._exit_end is not None and self._exit_end > time.time()):
                 attrs["estimated_exit_end"] = self._exit_end
