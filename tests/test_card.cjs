@@ -137,3 +137,33 @@ test("estimated exit clock follows panel state and expires without changing it",
   assert.equal(panel.state, "arming");
   card.disconnectedCallback();
 });
+
+test("dialog respects area permissions and partial assignments", () => {
+  const panel = { state: "disarmed", attributes: {
+    available_insert_modes: ["Dis", "Tot", "ParA"],
+    partial_mode_mapping: { ParA: "armed_night", ParB: "armed_home" },
+  }};
+  assert.equal(context.byAlarmModes(panel).join(), "disarmed,armed_away,armed_night");
+  panel.attributes.partial_mode_mapping.ParA = "armed_home";
+  assert.equal(context.byAlarmModes(panel).join(), "disarmed,armed_away,armed_home");
+  panel.state = "arming";
+  assert.equal(context.byAlarmModes(panel).join(), "disarmed");
+  panel.attributes.available_insert_modes = ["Tot"];
+  assert.equal(context.byAlarmModes(panel).length, 0);
+  panel.state = "disarmed";
+  panel.attributes.code_format = "number";
+  assert.equal(context.byAlarmModes(panel).length, 0);
+});
+
+test("shield follows memory, open zones, exclusions and then panel state", () => {
+  const data = context.byAlarmSummary({});
+  const color = () => context.byAlarmTone("disarmed", data);
+  assert.equal(color(), "#9e9e9e");
+  assert.equal(context.byAlarmTone("armed_night", data), "#43a047");
+  data.excluded.push("A");
+  assert.equal(color(), "#fdd835");
+  data.opened.push("B");
+  assert.equal(color(), "#1565c0");
+  data.active = true;
+  assert.equal(color(), "#d32f2f");
+});

@@ -352,7 +352,7 @@ In **Configure**, enable **Use the extended By-alarm dialog instead of More info
 to opt in for that gateway. The option is off by default. No extra integration
 or dashboard YAML is required. Reload the dashboard after updating the card.
 
-The dialog shows the estimated exit countdown when available, native alarm
+The dialog shows the estimated exit countdown when available, area-specific alarm
 controls, alarm memory, open zones and excluded zones. The lists are read-only.
 An excluded zone may also be open. Choose **Open native panel** for the
 standard Home Assistant dialog, including history and settings.

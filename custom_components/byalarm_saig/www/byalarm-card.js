@@ -289,6 +289,42 @@ function byAlarmCountdown(panel, now) {
   };
 }
 
+const alarmTones = { memory: "#d32f2f", opened: "#1565c0", excluded: "#fdd835" };
+
+function byAlarmTone(state, data) {
+  if (state === "triggered" || data.active) return alarmTones.memory;
+  if (data.opened.length) return alarmTones.opened;
+  if (data.excluded.length) return alarmTones.excluded;
+  if (state === "disarmed") return "#9e9e9e";
+  if (state.startsWith("armed_")) return "#43a047";
+  return "#ef9a16";
+}
+
+const alarmActions = {
+  disarmed: ["alarm_disarm", "mdi:shield-off-outline", "Disarm", "Disinserisci"],
+  armed_away: ["alarm_arm_away", "mdi:lock", "Away", "Totale"],
+  armed_night: ["alarm_arm_night", "mdi:weather-night", "Night", "Notte"],
+  armed_home: ["alarm_arm_home", "mdi:home", "Home", "Casa"],
+  armed_vacation: ["alarm_arm_vacation", "mdi:airplane", "Vacation", "Vacanza"],
+  armed_custom_bypass: ["alarm_arm_custom_bypass", "mdi:shield-half-full", "Custom bypass", "Bypass personalizzato"],
+};
+
+function byAlarmModes(panel) {
+  const a = panel.attributes;
+  if (!Array.isArray(a.available_insert_modes) || a.code_format || a.code_arm_required) return [];
+  const allowed = new Set(a.available_insert_modes);
+  const modes = [];
+  if (allowed.has("Dis")) modes.push("disarmed");
+  if (panel.state !== "disarmed") return modes;
+  if (allowed.has("Tot")) modes.push("armed_away");
+  for (const key of ["ParA", "ParB", "ParC", "ParD"]) {
+    const mode = a.partial_mode_mapping?.[key];
+    if (allowed.has(key) && mode?.startsWith("armed_") && Object.hasOwn(alarmActions, mode))
+      modes.push(mode);
+  }
+  return [...new Set(modes)];
+}
+
 function openByAlarmDialog(root, id, source) {
   const host = document.createElement("div");
   const shadow = host.attachShadow({ mode: "open" });
@@ -314,7 +350,14 @@ function openByAlarmDialog(root, id, source) {
         border-radius:50%; background:var(--card-background-color); font-size:21px;
         font-variant-numeric:tabular-nums }
       ha-icon { color:var(--accent); --mdc-icon-size:38px }
-      #controls { margin:16px 0 }
+      #controls { display:grid; grid-template-columns:repeat(auto-fit,minmax(92px,1fr)); gap:6px; margin:16px 0 }
+      #controls button { background:var(--secondary-background-color); color:inherit;
+        display:grid; justify-items:center; align-content:center; gap:4px; padding:10px 4px; overflow-wrap:anywhere }
+      #controls button:hover:not(:disabled) { box-shadow:inset 0 0 0 2px var(--primary-color) }
+      #controls button:disabled { opacity:.55; cursor:default }
+      #controls button[aria-pressed=true] { background:#9e9e9e; color:#111; opacity:1 }
+      #controls ha-icon { color:inherit; --mdc-icon-size:24px }
+      #error { color:var(--error-color); overflow-wrap:anywhere }
       section { border-top:1px solid var(--divider-color); padding:12px 0 }
       section div { flex:1; overflow-wrap:anywhere }
       section span { color:var(--secondary-text-color); display:block }
@@ -328,12 +371,12 @@ function openByAlarmDialog(root, id, source) {
       <header><strong id="name"></strong><button id="close" autofocus>×</button></header>
       <div id="status" role="status"></div>
       <div id="ring"><div id="center"><ha-icon></ha-icon><div id="time"></div></div></div>
-      <div id="controls"></div><div id="summary"></div>
+      <div id="controls"></div><div id="error" role="alert"></div><div id="summary"></div>
       <footer><button id="native"></button></footer>
     </dialog>`;
   const $ = sel => shadow.querySelector(sel);
   const dialog = $("dialog");
-  let timer, tile, last, language;
+  let timer, last, language, sending = false, controlsKey;
   const cleanup = () => {
     clearInterval(timer);
     host.remove();
@@ -351,7 +394,40 @@ function openByAlarmDialog(root, id, source) {
     if (!panel) { dialog.close(); return; }
     const it = hass.language?.startsWith("it");
     const a = panel.attributes;
-    if (tile && tile.hass !== hass) tile.hass = hass;
+    const modes = byAlarmModes(panel);
+    const key = JSON.stringify([modes, panel.state, it, sending]);
+    if (controlsKey !== key) {
+      controlsKey = key;
+      const controls = $("#controls");
+      controls.replaceChildren();
+      for (const mode of modes) {
+        const [service, icon, en, italian] = alarmActions[mode];
+        const button = document.createElement("button");
+        button.type = "button";
+        button.innerHTML = "<ha-icon></ha-icon><span></span>";
+        button.querySelector("ha-icon").icon = icon;
+        button.querySelector("span").textContent = it ? italian : en;
+        button.setAttribute("aria-pressed", String(mode === panel.state));
+        button.disabled = sending || mode === panel.state || panel.state === "disarming";
+        button.onclick = async () => {
+          const current = byAlarmPanel(root.hass, id);
+          if (sending || !current || current.state === mode || current.state === "disarming" ||
+              !byAlarmModes(current).includes(mode)) return;
+          sending = true;
+          $("#error").textContent = "";
+          render();
+          try {
+            await root.hass.callService("alarm_control_panel", service, { entity_id: id });
+          } catch (error) {
+            $("#error").textContent = error.message || (it ? "Comando rifiutato" : "Command rejected");
+          } finally {
+            sending = false;
+            if (dialog.open) render();
+          }
+        };
+        controls.appendChild(button);
+      }
+    }
     const clock = byAlarmCountdown(panel, Date.now() / 1000);
     const text = clock?.text || "";
     if ($("#time").textContent !== text) $("#time").textContent = text;
@@ -365,11 +441,10 @@ function openByAlarmDialog(root, id, source) {
     $("#status").textContent = hass.formatEntityState?.(panel) || panel.state;
     const alarm = panel.state === "triggered";
     const busy = ["arming", "disarming", "pending"].includes(panel.state);
-    $("#ring").style.setProperty("--accent", alarm ? "var(--error-color)" :
-      busy ? "var(--warning-color,#ef9a16)" : "var(--primary-color)");
-    $("ha-icon").icon = alarm ? "mdi:shield-alert" : panel.state === "disarmed" ?
-      "mdi:shield-off-outline" : busy ? "mdi:shield-half-full" : "mdi:shield-check";
     const data = byAlarmSummary(a);
+    $("#ring").style.setProperty("--accent", byAlarmTone(panel.state, data));
+    $("#center ha-icon").icon = alarm ? "mdi:shield-alert" : panel.state === "disarmed" ?
+      "mdi:shield-off-outline" : busy ? "mdi:shield-half-full" : "mdi:shield-check";
     const summary = $("#summary");
     summary.replaceChildren();
     function row(title, names, active, icon, tone, empty, ink = "#fff") {
@@ -385,13 +460,13 @@ function openByAlarmDialog(root, id, source) {
       summary.appendChild(section);
     }
     const none = it ? "Nessuna" : "None";
-    row(it ? "Memoria allarme" : "Alarm memory", data.memory, data.active, "mdi:alarm-light", "#d32f2f",
+    row(it ? "Memoria allarme" : "Alarm memory", data.memory, data.active, "mdi:alarm-light", alarmTones.memory,
       data.active ? (it ? "Memoria di area" : "Area memory") : none);
     if (data.active && !data.memory.length && data.last.length) {
       row(it ? "Ultimo allarme" : "Last alarm", data.last, false, "mdi:history", "", none);
     }
-    row(it ? "Zone aperte" : "Open zones", data.opened, !!data.opened.length, "mdi:door-open", "#1565c0", none);
-    row(it ? "Zone escluse" : "Excluded zones", data.excluded, !!data.excluded.length, "mdi:shield-off-outline", "#fdd835", none, "#212121");
+    row(it ? "Zone aperte" : "Open zones", data.opened, !!data.opened.length, "mdi:door-open", alarmTones.opened, none);
+    row(it ? "Zone escluse" : "Excluded zones", data.excluded, !!data.excluded.length, "mdi:shield-off-outline", alarmTones.excluded, none, "#212121");
   }
   $("#close").onclick = () => dialog.close();
   $("#native").onclick = native;
@@ -414,19 +489,6 @@ function openByAlarmDialog(root, id, source) {
     cleanup();
     throw error;
   }
-  // Delegate commands, mode permissions and PIN handling to HA's own tile.
-  Promise.resolve().then(async () => {
-    const helpers = await window.loadCardHelpers();
-    const card = await helpers.createCardElement({
-      type:"tile", entity:id, tap_action:{action:"none"}, icon_tap_action:{action:"none"},
-      features:[{type:"alarm-modes"}],
-    });
-    if (!dialog.open) return;
-    if (card.localName === "hui-error-card") throw new Error("Tile unavailable");
-    card.hass = root.hass;
-    tile = card;
-    $("#controls").appendChild(tile);
-  }).catch(() => { if (dialog.open) native(); });
   return dialog;
 }
 
