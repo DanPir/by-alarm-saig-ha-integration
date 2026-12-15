@@ -11,10 +11,23 @@ from homeassistant import config_entries
 from homeassistant.const import CONF_HOST, CONF_PIN, CONF_USERNAME
 from homeassistant.core import callback
 from homeassistant.data_entry_flow import FlowResult
+from homeassistant.helpers.selector import (
+    SelectSelector,
+    SelectSelectorConfig,
+    SelectSelectorMode,
+)
 
-from .api import ByAlarmAuthError, ByAlarmClient, ByAlarmConnectionError
+from .api import (
+    CLIENT_PROFILE_AUTO,
+    CLIENT_PROFILE_INSTALLER,
+    CLIENT_PROFILE_USER,
+    ByAlarmAuthError,
+    ByAlarmClient,
+    ByAlarmConnectionError,
+)
 from .const import (
     CONF_AREA_IDSF,
+    CONF_CLIENT_PROFILE,
     CONF_DEVICE_PASSWORD,
     CONF_DUID,
     CONF_LIVE_PUSH,
@@ -31,6 +44,16 @@ from .partial_modes import CONF_PARTIAL_MODES, DEFAULT_MODES, assign_modes, avai
 
 _LOGGER = logging.getLogger(__name__)
 
+# Account type for the attach clientinfo: "auto" tries the installer values
+# and falls back to the user (View app) values if the gateway rejects them.
+CLIENT_PROFILE_SELECTOR = SelectSelector(
+    SelectSelectorConfig(
+        options=[CLIENT_PROFILE_AUTO, CLIENT_PROFILE_INSTALLER, CLIENT_PROFILE_USER],
+        translation_key=CONF_CLIENT_PROFILE,
+        mode=SelectSelectorMode.DROPDOWN,
+    )
+)
+
 STEP_USER_SCHEMA = vol.Schema(
     {
         vol.Required(CONF_HOST): str,
@@ -39,6 +62,7 @@ STEP_USER_SCHEMA = vol.Schema(
         vol.Required(CONF_DUID): str,
         vol.Required(CONF_DEVICE_PASSWORD): str,
         vol.Required(CONF_PIN): str,
+        vol.Required(CONF_CLIENT_PROFILE, default=CLIENT_PROFILE_AUTO): CLIENT_PROFILE_SELECTOR,
     }
 )
 
@@ -55,6 +79,7 @@ async def _validate_and_discover(data: dict[str, Any]) -> dict[str, Any]:
         source_uid=source_uid,
         pin=data[CONF_PIN],
         port=DEFAULT_PORT,
+        client_profile=data.get(CONF_CLIENT_PROFILE, CLIENT_PROFILE_AUTO),
     )
     try:
         await client.connect()
@@ -69,6 +94,9 @@ async def _validate_and_discover(data: dict[str, Any]) -> dict[str, Any]:
         "source_uid": source_uid,
         "area_idsf": status.areas[0].idsf,
         "area_name": status.areas[0].name,
+        # profile the attach actually used: saved so runtime reconnections
+        # skip the rejected installer attempt that "auto" would repeat
+        "client_profile": client.client_profile_used,
     }
 
 
@@ -110,6 +138,7 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     **user_input,
                     CONF_SOURCE_UID: discovered["source_uid"],
                     CONF_AREA_IDSF: discovered["area_idsf"],
+                    CONF_CLIENT_PROFILE: discovered["client_profile"],
                 }
                 return self.async_create_entry(
                     title=f"By-alarm {discovered['area_name'] or user_input[CONF_HOST]}",
@@ -135,7 +164,7 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             candidate = {**entry.data, **user_input}
             try:
-                await _validate_and_discover(candidate)
+                discovered = await _validate_and_discover(candidate)
             except ByAlarmAuthError:
                 errors["base"] = "invalid_auth"
             except ByAlarmNoAreaError:
@@ -150,6 +179,7 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 # validazione ne genera di nuovi solo per la prova di login.
                 # Una entry il cui setup e' fallito con ConfigEntryAuthFailed
                 # non ha listener di update: il reload va fatto esplicitamente.
+                candidate[CONF_CLIENT_PROFILE] = discovered["client_profile"]
                 return self.async_update_reload_and_abort(
                     entry, data=candidate, reason="reauth_successful"
                 )
@@ -160,6 +190,10 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 vol.Required(CONF_USERUID, default=entry.data[CONF_USERUID]): str,
                 vol.Required(CONF_DEVICE_PASSWORD): str,
                 vol.Required(CONF_PIN): str,
+                vol.Required(
+                    CONF_CLIENT_PROFILE,
+                    default=entry.data.get(CONF_CLIENT_PROFILE, CLIENT_PROFILE_AUTO),
+                ): CLIENT_PROFILE_SELECTOR,
             }
         )
         return self.async_show_form(

@@ -22,6 +22,7 @@ custom_components/byalarm_saig/   integrazione Home Assistant (HACS-ready)
   coordinator.py                  DataUpdateCoordinator, polling ogni 30s
                                    (+ push opzionale e riconnessione)
   push.py                         applica le notifiche changestatus (Plus)
+  sensor.py                       batteria comunicatore GSM (Plus)
   ws_observer.py, diagnostics.py  contatori per la diagnostica scaricabile
   partial_modes.py                mappa parziali A-D -> modi HA (Plus)
   alarm_control_panel.py          entita' principale
@@ -162,9 +163,14 @@ hacs.json, README.md, LICENSE (MIT)
 ```
 pip install cryptography
 python tools/byalarm_sai_client.py --host <IP> --username <email> \
-  --useruid <uid> --duid <duid> --password "<device_password>" \
-  --source <source_uid> --pin <pin>
+  --useruid <uid> --duid <duid> [--profile auto|installer|user]
 ```
+
+Password del dispositivo e PIN, se non passati con `--password`/`--pin`,
+vengono chiesti a schermo; `--source` e' facoltativo (default: UUID nuovo).
+Lo script usa le stesse regole dell'integrazione: porta di attach presa
+dalla risposta `session` e profilo client esplicito o `auto` (installer,
+poi user se l'attach viene rifiutato).
 
 ## To-do list (stato a fine sessione chat)
 
@@ -202,7 +208,7 @@ python tools/byalarm_sai_client.py --host <IP> --username <email> \
    https://github.com/DanPir/by-alarm-saig-ha-integration, PR
    https://github.com/hacs/default/pull/10954 approvata e unita da frenck
    il 2026-10-24, quindi presente nella lista default (installabile senza
-   aggiungere il repository come custom). Ultima release: v0.9.9.
+   aggiungere il repository come custom). Ultima release: v0.9.10.
    Processo seguito, utile per le prossime release: bump di versione in
    `manifest.json`, commit + push, tag `vX.Y.Z`, attendere che HACS e
    hassfest siano verdi, poi pubblicare la release su GitHub (stessa
@@ -239,7 +245,7 @@ python tools/byalarm_sai_client.py --host <IP> --username <email> \
     ancora aperta (da chiudere/ringraziare).
 13. [FATTO in parte] v0.9.7 installata su HA (2026.11.0) e verificata
     il 2026-11-04 sulla SAIG: un solo pannello, stesso entity_id e
-    unique_id (`A32250FBB01025_area_21001`), 27 binary_sensor come prima,
+    unique_id (`<duid>_area_21001`), 27 binary_sensor come prima,
     nuovi attributi `id_area`/`zone_ultimo_allarme`, card registrata senza
     errori, tooltip corretti e risorsa Lovelace aggiornata da sola a
     `?v=0.9.7`. NON verificato dentro HA: il reauth
@@ -273,11 +279,26 @@ python tools/byalarm_sai_client.py --host <IP> --username <email> \
     `\\192.168.178.120\config\byalarm_saig.bak-v0.9.7-20261214` (da
     cancellare quando l'utente conferma). Il riavvio di HA richiede un
     utente admin: lo fa l'utente.
-16. [APERTO] Issue #5 (Seresam): supporto agli account utente senza View Pro
-    (porta di attach presa dalla risposta `session`, `userapp`/`2.4`).
-    Abbiamo chiesto di NON scegliere il clientinfo dallo username (anche
-    gli account installer sono email): opzione esplicita o fallback dopo
-    attach rifiutato. Seresam fara' la PR ora che la #6 e' unita.
+16. [FATTO] Issue #5 (Seresam): supporto agli account utente senza View Pro,
+    PR #7 unita il 2026-12-15 e rilasciata come v0.9.10. Opzione esplicita
+    "Account type" (Automatic / Installer / User), nessuna deduzione dallo
+    username; porta di attach presa dalla risposta `session` (fallback sulla
+    porta configurata, ma NON su errore di connessione alla porta indicata).
+    Verificata sulla nostra SAIG (account installer, entry esistente senza
+    profilo salvato = Automatic): entry caricata, 28/28 entita' disponibili.
+    NON provato: account utente puro (non ne abbiamo uno), reauth con il
+    nuovo campo, comando arm/disarm con il codice nuovo.
+17. [FATTO] PR #8 (Mauxx91, solo Plus): attributo `inserita` sulle zone e
+    sensore batteria del comunicatore GSM (`sensor.py`), unita il 2026-12-15
+    e rilasciata come v0.9.10. Sulla SAIG originale non cambia nulla (test
+    `test_original_saig_omits_inserita`). Aggiunge `SAIG2_RESEARCH.md`.
+18. [DA FARE, UTENTE] Le credenziali reali (PIN, password dispositivo, ecc.)
+    erano nella docstring di `tools/byalarm_sai_client.py` dal primo commit
+    (repo pubblico); sostituite con segnaposto il 2026-12-15 (commit
+    43b8daf) ma restano nella cronologia git: cambiare il PIN sul pannello
+    (e la password del dispositivo se possibile) e aggiornare HA col reauth.
+    Backup su HA: `byalarm_saig.bak-pr6head-20261215` e
+    `byalarm_saig.bak-v0.9.7-20261214` (da cancellare quando l'utente conferma).
 
 ## Sicurezza / cose a cui fare attenzione
 
