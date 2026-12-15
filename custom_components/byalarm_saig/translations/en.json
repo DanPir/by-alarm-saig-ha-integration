@@ -44,7 +44,11 @@
           "useruid": "User UID (from the account token)",
           "duid": "Device DUID (SAIG model)",
           "device_password": "Device password",
-          "pin": "User code (keypad PIN)"
+          "pin": "User code (keypad PIN)",
+          "client_profile": "Account type"
+        },
+        "data_description": {
+          "client_profile": "Automatic tries the installer account (View Pro) first and, if the gateway rejects it, the user account (View app)."
         }
       },
       "reauth_confirm": {
@@ -54,7 +58,11 @@
           "username": "Vimar account email",
           "useruid": "User UID (from the account token)",
           "device_password": "Device password",
-          "pin": "User code (keypad PIN)"
+          "pin": "User code (keypad PIN)",
+          "client_profile": "Account type"
+        },
+        "data_description": {
+          "client_profile": "Automatic tries the installer account (View Pro) first and, if the gateway rejects it, the user account (View app)."
         }
       }
     },
@@ -102,6 +110,15 @@
       "zone_masked": { "name": "{zone} masked" },
       "keyboard_tamper": { "name": "Keypad tamper {device}" },
       "expansion_tamper": { "name": "Expansion tamper {device}" }
+    }
+  },
+  "selector": {
+    "client_profile": {
+      "options": {
+        "auto": "Automatic",
+        "installer": "Installer (View Pro)",
+        "user": "User (View app)"
+      }
     }
   }
 }

@@ -12,11 +12,12 @@ from homeassistant.core import Event, HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.loader import async_get_integration
 
-from .api import ByAlarmAuthError, ByAlarmClient, ByAlarmConnectionError
+from .api import CLIENT_PROFILE_AUTO, ByAlarmAuthError, ByAlarmClient, ByAlarmConnectionError
 from .const import (
     CONF_AREA_IDSF,
     CONF_DEVICE_PASSWORD,
     CONF_DUID,
+    CONF_CLIENT_PROFILE,
     CONF_LIVE_PUSH,
     DEFAULT_LIVE_PUSH,
     CONF_SOURCE_UID,
@@ -127,6 +128,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         pin=data[CONF_PIN],
         push_enabled=entry.options.get(CONF_LIVE_PUSH, DEFAULT_LIVE_PUSH),
         port=DEFAULT_PORT,
+        # entries created before this option existed fall back to "auto",
+        # which tries the installer values first exactly as before
+        client_profile=data.get(CONF_CLIENT_PROFILE, CLIENT_PROFILE_AUTO),
     )
 
     observer = WebSocketObserver(client)

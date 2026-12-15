@@ -59,12 +59,26 @@ from cryptography.hazmat.primitives.serialization import load_pem_public_key
 WS_PATH = "/wss"
 WS_SUBPROTOCOL = "ipconnector-protocol"
 
-# clientinfo dell'app "installer" (View Pro) - valori CRITICI, non cambiare:
-# con clienttag="userapp" (l'app consumer) il gateway rifiuta con permission denied.
+# clientinfo dell'app "installer" (View Pro): con clienttag="userapp" (l'app
+# consumer) un account installatore viene rifiutato con permission denied.
 CLIENT_TAG = "instapp"
 MANUFACTURER_TAG = "Vimar"
 SF_MODEL_VERSION = "1.0.0"
 PROTOCOL_VERSION = "2.2"
+
+# Client profiles, same as the integration's api.py. A plain user account
+# (View mobile app, no View Pro) needs userapp / 2.4 instead. The profile
+# can't be guessed from the username (installer accounts use an email too):
+# "auto" tries installer first, then user after a rejected attach.
+CLIENT_PROFILE_AUTO = "auto"
+CLIENT_PROFILE_INSTALLER = "installer"
+CLIENT_PROFILE_USER = "user"
+CLIENT_PROFILES = {
+    CLIENT_PROFILE_INSTALLER: (CLIENT_TAG, PROTOCOL_VERSION),
+    CLIENT_PROFILE_USER: ("userapp", "2.4"),
+}
+# Rejections that another profile can't fix (invalid target / password).
+NO_PROFILE_FALLBACK_ERRORS = (3, 21)
 
 KEEPALIVE_INTERVAL = 25  # secondi, dal codice originale (TimeSpan 0:0:25)
 REQUEST_TIMEOUT = 15     # secondi di attesa per una risposta
@@ -227,6 +241,26 @@ def _ws_recv(sock: ssl.SSLSocket) -> Optional[bytes]:
     return payload
 
 
+def session_attach_port(raw, default: int) -> int:
+    """Port for the attach, from the session reply's result[0].communication.ipport.
+
+    Falls back to `default` when the reply is missing, an error or has no
+    valid port.
+    """
+    if not raw:
+        return default
+    try:
+        if isinstance(raw, bytes):
+            raw = raw.decode("utf-8", errors="replace")
+        obj = json.loads(raw)
+        if not isinstance(obj, dict) or obj.get("error", 0) != 0:
+            return default
+        port = int(obj["result"][0]["communication"]["ipport"])
+    except (ValueError, KeyError, IndexError, TypeError):
+        return default
+    return port if 0 < port < 65536 else default
+
+
 class ByAlarmClient:
     """Client per il gateway Vimar By-alarm (SAIG) via ipconnector-protocol."""
 
@@ -241,9 +275,15 @@ class ByAlarmClient:
         pin: str,
         port: int = 20615,
         on_event: Optional[Callable[[dict], None]] = None,
+        client_profile: str = CLIENT_PROFILE_AUTO,
     ):
+        if client_profile != CLIENT_PROFILE_AUTO and client_profile not in CLIENT_PROFILES:
+            raise ValueError(f"unknown client_profile: {client_profile!r}")
         self.host = host
         self.port = port
+        self.client_profile = client_profile
+        self.client_profile_used: Optional[str] = None
+        self.attach_port: Optional[int] = None
         self.username = username
         self.useruid = useruid
         self.duid = duid
@@ -306,10 +346,11 @@ class ByAlarmClient:
         return resp
 
     def _reader_loop(self):
+        sock = self._sock  # this attempt's socket, even if self._sock changes
         while not self._stop.is_set():
             try:
-                self._sock.settimeout(1.0)
-                payload = _ws_recv(self._sock)
+                sock.settimeout(1.0)
+                payload = _ws_recv(sock)
             except socket.timeout:
                 continue
             except (ConnectionError, OSError):
@@ -349,14 +390,46 @@ class ByAlarmClient:
     # -- ciclo di vita della connessione --------------------------------------
 
     def connect(self):
-        """Apre la connessione: session -> (nuova connessione) -> attach. Avvia keepalive."""
-        ctx = _make_ssl_context()
+        """Apre la connessione: session -> (nuova connessione) -> attach. Avvia keepalive.
 
-        # passo 1: "session" su una connessione temporanea, come fa il client ufficiale
-        raw1 = socket.create_connection((self.host, self.port), timeout=10)
-        sock1 = ctx.wrap_socket(raw1, server_hostname=self.host)
-        sock1.settimeout(10)
-        _ws_handshake(sock1, self.host, self.port)
+        The attach goes to the port returned in the session reply (recent
+        firmware hands out a dedicated one), or to the configured port if the
+        reply has none. With client_profile="auto" a rejected installer attach
+        is retried with the user profile.
+        """
+        if self.client_profile == CLIENT_PROFILE_AUTO:
+            profiles = [CLIENT_PROFILE_INSTALLER, CLIENT_PROFILE_USER]
+        else:
+            profiles = [self.client_profile]
+        for i, profile in enumerate(profiles):
+            self.disconnect()
+            attach_port = self._session_phase()
+            try:
+                self._attach_phase(attach_port, profile)
+            except ByAlarmError as err:
+                self.disconnect()
+                last = i == len(profiles) - 1
+                if last or err.code in NO_PROFILE_FALLBACK_ERRORS:
+                    raise
+                continue
+            except BaseException:
+                self.disconnect()
+                raise
+            self.client_profile_used = profile
+            self.attach_port = attach_port
+            return
+
+    def _open(self, port: int) -> ssl.SSLSocket:
+        ctx = _make_ssl_context()
+        raw = socket.create_connection((self.host, port), timeout=10)
+        sock = ctx.wrap_socket(raw, server_hostname=self.host)
+        sock.settimeout(10)
+        _ws_handshake(sock, self.host, port)
+        return sock
+
+    def _session_phase(self) -> int:
+        """"session" su una connessione temporanea; ritorna la porta per l'attach."""
+        sock1 = self._open(self.port)
         session_msg = {
             "type": "request", "function": "session",
             "source": self.source_uid, "target": self.duid,
@@ -369,16 +442,16 @@ class ByAlarmClient:
         }
         _ws_send(sock1, json.dumps(session_msg))
         try:
-            _ws_recv(sock1)  # risposta ignorata: serve solo a completare la fase
+            raw = _ws_recv(sock1)
         except Exception:
-            pass
+            raw = None
         sock1.close()
+        return session_attach_port(raw, self.port)
 
-        # passo 2: nuova connessione per l'attach vero e proprio
-        raw2 = socket.create_connection((self.host, self.port), timeout=10)
-        self._sock = ctx.wrap_socket(raw2, server_hostname=self.host)
-        self._sock.settimeout(10)
-        _ws_handshake(self._sock, self.host, self.port)
+    def _attach_phase(self, attach_port: int, profile: str):
+        """Nuova connessione per l'attach vero e proprio."""
+        clienttag, protocolversion = CLIENT_PROFILES[profile]
+        self._sock = self._open(attach_port)
 
         self._stop.clear()
         self._reader_thread = threading.Thread(target=self._reader_loop, daemon=True)
@@ -392,10 +465,10 @@ class ByAlarmClient:
             },
             "clientinfo": {
                 "manufacturertag": MANUFACTURER_TAG,
-                "clienttag": CLIENT_TAG,
+                "clienttag": clienttag,
                 "sfmodelversion": SF_MODEL_VERSION,
                 "lang": "it",
-                "protocolversion": PROTOCOL_VERSION,
+                "protocolversion": protocolversion,
             },
             "communication": {"ipaddress": self.host},
         }]
@@ -418,6 +491,10 @@ class ByAlarmClient:
             except Exception:
                 pass
             self._sock = None
+        # Wait for the old reader to exit before a new attempt reuses self._sock.
+        reader = self._reader_thread
+        if reader and reader.is_alive() and reader is not threading.current_thread():
+            reader.join(timeout=3)
 
     @staticmethod
     def _local_ip() -> str:
@@ -558,22 +635,38 @@ if __name__ == "__main__":
     parser.add_argument("--username", required=True)
     parser.add_argument("--useruid", required=True)
     parser.add_argument("--duid", required=True)
-    parser.add_argument("--password", required=True, help="Password del dispositivo (associations.json)")
-    parser.add_argument("--source", required=True, help="Source UID (View Pro install id)")
-    parser.add_argument("--pin", required=True, help="Codice utente per i comandi SAI")
+    parser.add_argument("--port", type=int, default=20615, help="Porta della session (default 20615)")
+    parser.add_argument("--password", help="Password del dispositivo (se omessa viene chiesta a schermo)")
+    parser.add_argument("--source", help="Source UID (default: uno nuovo casuale)")
+    parser.add_argument("--pin", help="Codice utente per i comandi SAI (se omesso viene chiesto a schermo)")
+    parser.add_argument(
+        "--profile", choices=[CLIENT_PROFILE_AUTO, CLIENT_PROFILE_INSTALLER, CLIENT_PROFILE_USER],
+        default=CLIENT_PROFILE_AUTO,
+        help="Tipo di account: auto (installer, poi user se rifiutato), installer (View Pro), user (app View)",
+    )
     parser.add_argument("--arm", choices=["Tot", "Int", "Par"], help="Inserisci l'impianto")
     parser.add_argument("--disarm", action="store_true", help="Disinserisci l'impianto")
     args = parser.parse_args()
 
+    import getpass
+    import uuid
+
     client = ByAlarmClient(
         host=args.host, username=args.username, useruid=args.useruid,
-        duid=args.duid, device_password=args.password, source_uid=args.source,
-        pin=args.pin,
+        duid=args.duid,
+        device_password=args.password or getpass.getpass("Password del dispositivo: "),
+        source_uid=args.source or str(uuid.uuid4()),
+        pin=args.pin or getpass.getpass("PIN: "),
+        port=args.port,
+        client_profile=args.profile,
     )
 
     print("Connessione...")
-    client.connect()
-    print("Connesso.\n")
+    try:
+        client.connect()
+    except ByAlarmError as e:
+        raise SystemExit(f"Attach rifiutato dal gateway: {e}")
+    print(f"Connesso (profilo '{client.client_profile_used}', porta attach {client.attach_port}).\n")
 
     if args.arm:
         print(f"Inserimento ({args.arm})...")

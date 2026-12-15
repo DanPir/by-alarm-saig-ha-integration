@@ -31,11 +31,28 @@ WS_PATH = "/wss"
 WS_SUBPROTOCOL = "ipconnector-protocol"
 
 # clientinfo dell'app "installer" (View Pro) - valori CRITICI: con
-# clienttag="userapp" (l'app consumer) il gateway rifiuta con permission denied.
+# clienttag="userapp" (l'app consumer) un account installatore viene rifiutato.
 CLIENT_TAG = "instapp"
 MANUFACTURER_TAG = "Vimar"
 SF_MODEL_VERSION = "1.0.0"
 PROTOCOL_VERSION = "2.2"
+
+# Client profiles for the attach clientinfo. An installer account needs the
+# View Pro values; a plain user account (View mobile app, no View Pro) needs
+# the consumer app values and is rejected with the installer ones. Both kinds
+# of account log in with an email, so the profile cannot be guessed from the
+# username: it is an explicit option, and "auto" tries installer first and
+# falls back to user only if the gateway rejects the attach.
+CLIENT_PROFILE_AUTO = "auto"
+CLIENT_PROFILE_INSTALLER = "installer"
+CLIENT_PROFILE_USER = "user"
+CLIENT_PROFILES = {
+    CLIENT_PROFILE_INSTALLER: (CLIENT_TAG, PROTOCOL_VERSION),
+    CLIENT_PROFILE_USER: ("userapp", "2.4"),
+}
+# Attach errors that another client profile cannot fix: no fallback for them.
+# 3 = invalid target (wrong DUID), 21 = invalid password.
+NO_PROFILE_FALLBACK_ERRORS = (3, 21)
 
 KEEPALIVE_INTERVAL = 25  # secondi (dal codice originale: TimeSpan 0:0:25)
 REQUEST_TIMEOUT = 15
@@ -90,6 +107,10 @@ class ByAlarmConnectionError(Exception):
 
 class ByAlarmAuthError(Exception):
     """Credenziali rifiutate dal gateway (attach fallito)."""
+
+    def __init__(self, message: str = "", code: int | None = None):
+        super().__init__(message)
+        self.code = code
 
 
 @dataclass
@@ -200,6 +221,24 @@ def _saig2_area_alarm(area_states: list, zone_alarms: list, insert: str) -> bool
     return bool(zone_alarms) and insert != "Dis"
 
 
+def _session_attach_port(raw: bytes | str | None, default: int) -> int:
+    """Porta per l'attach letta dalla risposta di "session" (communication.ipport).
+
+    Restituisce ``default`` se la risposta non e' JSON, e' un errore o non
+    contiene una porta valida.
+    """
+    try:
+        if isinstance(raw, bytes):
+            raw = raw.decode("utf-8")
+        reply = json.loads(raw) if raw else {}
+        if not isinstance(reply, dict) or reply.get("error", 0) != 0:
+            return default
+        port = int(reply["result"][0]["communication"]["ipport"])
+    except (ValueError, TypeError, KeyError, IndexError, AttributeError):
+        return default
+    return port if 0 < port < 65536 else default
+
+
 def _gen_key(n: int = 12) -> str:
     alphabet = string.ascii_letters + string.digits
     return "".join(random.choice(alphabet) for _ in range(n))
@@ -279,9 +318,15 @@ class ByAlarmClient:
         port: int = 20615,
         on_event: Optional[Callable[[dict], None]] = None,
         push_enabled: bool = False,
+        client_profile: str = CLIENT_PROFILE_AUTO,
     ) -> None:
+        if client_profile != CLIENT_PROFILE_AUTO and client_profile not in CLIENT_PROFILES:
+            raise ValueError(f"client_profile sconosciuto: {client_profile!r}")
         self.host = host
         self.port = port
+        self.client_profile = client_profile
+        # Profile the last successful attach used (useful with "auto").
+        self.client_profile_used: str | None = None
         self.username = username
         self.useruid = useruid
         self.duid = duid
@@ -384,17 +429,18 @@ class ByAlarmClient:
                 counts["fragmented_messages"] += 1
                 return bytes(fragments)
 
-    async def _open_ws(self):
+    async def _open_ws(self, port: int | None = None):
         """Apre TLS + handshake WebSocket; ogni errore di rete diventa ByAlarmConnectionError."""
+        port = port or self.port
         ctx = _make_ssl_context()
         try:
             reader, writer = await asyncio.wait_for(
-                asyncio.open_connection(self.host, self.port, ssl=ctx, server_hostname=self.host),
+                asyncio.open_connection(self.host, port, ssl=ctx, server_hostname=self.host),
                 timeout=CONNECT_TIMEOUT,
             )
         except (OSError, asyncio.TimeoutError) as err:
             raise ByAlarmConnectionError(
-                f"impossibile connettersi a {self.host}:{self.port}: {err!r}"
+                f"impossibile connettersi a {self.host}:{port}: {err!r}"
             ) from err
 
         handshake_ok = False
@@ -408,7 +454,7 @@ class ByAlarmClient:
             asyncio.LimitOverrunError,
         ) as err:
             raise ByAlarmConnectionError(
-                f"handshake WebSocket con {self.host}:{self.port} fallito: {err!r}"
+                f"handshake WebSocket con {self.host}:{port} fallito: {err!r}"
             ) from err
         finally:
             if not handshake_ok:
@@ -573,12 +619,41 @@ class ByAlarmClient:
         Errori di rete -> ByAlarmConnectionError, credenziali rifiutate ->
         ByAlarmAuthError. Se qualcosa fallisce a meta', socket e task creati
         finora vengono chiusi, cosi' un retry non lascia risorse appese.
+        Con il profilo "auto" un attach rifiutato con il profilo installer
+        viene ritentato (con una nuova session) con il profilo utente.
         """
-        # chiude eventuali resti di una sessione precedente caduta
-        await self._cleanup()
+        if self.client_profile == CLIENT_PROFILE_AUTO:
+            profiles = [CLIENT_PROFILE_INSTALLER, CLIENT_PROFILE_USER]
+        else:
+            profiles = [self.client_profile]
 
-        # passo 1: "session", su una connessione temporanea, come fa il client ufficiale
+        for index, profile in enumerate(profiles):
+            # chiude eventuali resti di una sessione precedente caduta
+            await self._cleanup()
+            attach_port = await self._session_phase()
+            try:
+                await self._attach_phase(attach_port, profile)
+            except ByAlarmAuthError as err:
+                if index + 1 < len(profiles) and err.code not in NO_PROFILE_FALLBACK_ERRORS:
+                    _LOGGER.debug(
+                        "Attach rifiutato con il profilo %s (errore %s), riprovo con %s",
+                        profile, err.code, profiles[index + 1],
+                    )
+                    continue
+                raise
+            self.client_profile_used = profile
+            return
+
+    async def _session_phase(self) -> int:
+        """Fase "session" su una connessione temporanea, come fa il client ufficiale.
+
+        Restituisce la porta su cui aprire l'attach: il gateway la indica nella
+        risposta (communication.ipport). I firmware recenti usano una porta
+        dedicata diversa da quella configurata; se la risposta non la contiene
+        (o non e' leggibile) si usa la porta configurata, come prima.
+        """
         reader1, writer1 = await self._open_ws()
+        attach_port = self.port
         try:
             session_msg = {
                 "type": "request", "function": "session",
@@ -596,14 +671,20 @@ class ByAlarmClient:
             except OSError as err:
                 raise ByAlarmConnectionError(f"invio di 'session' fallito: {err!r}") from err
             try:
-                await asyncio.wait_for(self._ws_recv(reader1, writer1), timeout=10)
-            except Exception:  # noqa: BLE001 - risposta ignorata, serve solo a completare la fase
+                raw = await asyncio.wait_for(self._ws_recv(reader1, writer1), timeout=10)
+                attach_port = _session_attach_port(raw, self.port)
+            except Exception:  # noqa: BLE001 - risposta assente o illeggibile: porta configurata
                 pass
         finally:
             writer1.close()
+        if attach_port != self.port:
+            _LOGGER.debug("Attach sulla porta indicata dalla session: %s", attach_port)
+        return attach_port
 
-        # passo 2: nuova connessione per l'attach vero e proprio
-        self._reader, self._writer = await self._open_ws()
+    async def _attach_phase(self, attach_port: int, profile: str) -> None:
+        """Nuova connessione per l'attach vero e proprio, con il profilo indicato."""
+        client_tag, protocol_version = CLIENT_PROFILES[profile]
+        self._reader, self._writer = await self._open_ws(attach_port)
         self._closing = False
         self._msgid_counter = 0
         self.ws_sessions += 1
@@ -625,17 +706,19 @@ class ByAlarmClient:
                 },
                 "clientinfo": {
                     "manufacturertag": MANUFACTURER_TAG,
-                    "clienttag": CLIENT_TAG,
+                    "clienttag": client_tag,
                     "sfmodelversion": SF_MODEL_VERSION,
                     "lang": "it",
-                    "protocolversion": PROTOCOL_VERSION,
+                    "protocolversion": protocol_version,
                 },
                 "communication": {"ipaddress": self.host},
             }]
             try:
                 resp = await self._send_and_wait("attach", args=attach_args)
             except ByAlarmError as err:
-                raise ByAlarmAuthError(f"Attach rifiutato dal gateway (errore {err.code})") from err
+                raise ByAlarmAuthError(
+                    f"Attach rifiutato dal gateway (errore {err.code})", code=err.code
+                ) from err
 
             if self._closing:
                 raise ByAlarmConnectionError("Connection closed during attach")

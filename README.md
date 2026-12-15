@@ -15,7 +15,7 @@ system:
 | Vimar account email | Your Vimar account |
 | User UID | `sub` claim of the account's JWT token (requires a one-time analysis of the app's traffic) |
 | Device DUID | The identifier of the **SAIG** model gateway (a 14-character code such as `A00000000000000`) among the devices associated with your system (VIEW app -> Settings -> System Info) |
-| Device password | Saved (encrypted) by VIEW Pro in `associations.json` |
+| Device password | From the View app's traffic (user account) or VIEW Pro's `associations.json` (installer account) - see below |
 | PIN | The user code you use on the alarm's physical keypad |
 
 Retrieving the `User UID` and `Device password` requires technical analysis
@@ -40,12 +40,37 @@ same cloud account:
    offline base64url decoder if you'd rather not paste a real token into
    a website) and read the `sub` claim - that's your User UID.
 
-### Getting the Device password
+### Getting the Device password (user account, no View Pro)
 
-Unlike the User UID, we've only verified this one path: **View Pro**
-(Windows) saves it, AES-encrypted, in a local `associations.json` file.
-We haven't investigated whether the mobile View app stores an equivalent
-locally.
+A plain **user** account - the common case, where you log in with the
+**View** mobile app and have no View Pro access - can read the device
+password straight from the app's own traffic. View Pro is not needed, and
+neither is Windows. In fact, for a user account View Pro caches nothing
+(`associations.json` stays empty), so this is the method that applies.
+
+1. Capture the **View** mobile app's HTTPS traffic exactly as in "Getting
+   the User UID" above (mitmproxy with its CA trusted on the phone).
+2. While capturing, log in and open your alarm system in the app.
+3. Read the device password from either of these in the decrypted capture:
+   - the cloud association response, `GET /ngvcloud/inst/associations` on
+     the Vimar cloud host: the `password` next to your SAIG gateway's DUID;
+     or
+   - the `attach` request the app sends to the gateway
+     (`.../wssmqtt/deviceproxy`): the `password` inside `credential`,
+     alongside the matching `username` and `useruid`.
+4. That value is the `device_password` the integration needs. The same
+   capture also yields the User UID (JWT `sub`), so one session gives you
+   everything.
+
+Analyze only your own authorized account and installation, and do not
+retain or publish captures containing passwords, PINs or JWTs.
+
+### Getting the Device password (installer account, via View Pro)
+
+For an **installer/configurator** account, **View Pro** (Windows) saves it,
+AES-encrypted, in a local `associations.json` file. (A plain user account
+can't use this path - its `associations.json` is empty - use the method
+above instead.)
 
 1. Install View Pro on Windows and log in with your Vimar account; it
    downloads and locally caches the password for every device associated
@@ -120,6 +145,21 @@ restart.
 
 Settings -> Devices & services -> Add integration -> search for
 "Vimar By-alarm" and follow the wizard.
+
+The **Account type** field selects the client profile used for the gateway
+`attach`:
+
+| Option | Sent as | Use it for |
+|---|---|---|
+| Automatic (default) | `instapp` / `2.2`, then `userapp` / `2.4` if the attach is rejected | Not sure, or upgrading an existing entry |
+| Installer (View Pro) | `instapp` / `2.2` only | Installer/configurator accounts |
+| User (View app) | `userapp` / `2.4` only | Plain user accounts (View mobile app) |
+
+The profile is never guessed from the username (both kinds of account log in
+with an email). With "Automatic", the profile that worked is saved in the
+entry, so later connections go straight to it. The attach is opened on the
+port the gateway returns in its `session` reply (recent firmware hands out a
+dedicated port), falling back to the configured port if the reply has none.
 
 ## Features
 
