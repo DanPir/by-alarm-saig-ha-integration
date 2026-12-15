@@ -180,6 +180,23 @@ class SystemStatus:
     devices: list = field(default_factory=list)
     lines: list = field(default_factory=list)  # linee di attivazione (By-alarm Plus)
     communicator_batteries: dict[int, int | None] = field(default_factory=dict)
+    memory_reset_descriptors: list[dict] = field(default_factory=list)
+
+
+def _memory_reset_descriptor(element: dict) -> dict:
+    """Keep only structural hints. Discovery does not grant write access."""
+    value = element.get("value")
+    kind = type(value).__name__ if value is not None else "null"
+    if "value" not in element:
+        kind = "missing"
+    elif isinstance(value, str):
+        kind = "empty_string" if not value.strip() else "string"
+    flags = {}
+    for key in ("enabled", "allowed", "writable", "readOnly", "authorized"):
+        flag = parse_gateway_bool(element.get(key))
+        if flag is not None:
+            flags[key] = flag
+    return {"value_kind": kind, "flags": flags}
 
 
 def _battery_percentage(value: object) -> int | None:
@@ -915,6 +932,10 @@ class ByAlarmClient:
             # MemResetAll): gli stati generali stanno in ControlUnitAnomalies, Keyboard ed Expansion.
             if sstype == "SS_SaiPlant_All_Saig2":
                 status.saig2 = True
+                status.memory_reset_descriptors.extend(
+                    _memory_reset_descriptor(e) for e in elements or ()
+                    if isinstance(e, dict) and e.get("sfetype") == "SFE_Cmd_MemResetAll"
+                )
 
             elif sstype == "SS_SaiPlant_ControlUnitAnomalies":
                 status.saig2 = True

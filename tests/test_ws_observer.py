@@ -48,6 +48,43 @@ class ObservationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(report["stability"]["snapshots"], 1)
         self.assertNotIn("recent_unmatched", report)
 
+    async def test_memory_summary_is_read_only_and_redacted(self):
+        entry = types.SimpleNamespace(entry_id="test")
+        coord = types.SimpleNamespace(ws_observer=self.observer, last_update_success=True)
+        hass = types.SimpleNamespace(data={const.DOMAIN: {"test": coord}})
+        export = diagnostics.async_get_config_entry_diagnostics
+        coord.data = self.client._parse_sai_discovery([{"sstype": "SS_Service_Saig"}])
+        self.assertNotIn("alarm_memory", await export(hass, entry))
+        blocks = [
+            {"sstype": "SS_SaiPlant_All_Saig2", "elements": [
+                {"sfetype": "SFE_Cmd_MuteAll", "value": ""},
+                {"sfetype": "SFE_Cmd_MemResetAll", "value": "private-canary",
+                 "allowed": "False", "enabled": "private-canary", "pin": "private-canary"}]},
+            {"sstype": "SS_Area_Saig2", "idsf": 10, "name": "private-canary", "elements": [
+                {"sfetype": "SFE_State_AreaStatus", "value": "[Memory]"},
+                {"sfetype": "SFE_State_ZoneAlarm", "value": "[1]"}]},
+            {"sstype": "SS_Zone", "idsf": 20, "name": "private-canary", "elements": [
+                {"sfetype": "SFE_State_ZoneId", "value": "1"},
+                {"sfetype": "SFE_State_AlarmInfo", "value": "Memory"}]},
+        ]
+        coord.data = self.client._parse_sai_discovery(blocks)
+        report = await export(hass, entry)
+        self.assertNotIn("private-canary", json.dumps(report))
+        self.assertEqual(report["alarm_memory"], {
+            "last_update_success": True, "areas_with_memory": 1, "zones_with_memory": 1,
+            "areas_with_last_alarm": 1,
+            "reset_all_descriptors": [{"value_kind": "string", "flags": {"allowed": False}}],
+        })
+        blocks[0]["elements"].pop()
+        blocks[1]["elements"][0]["value"] = "[]"
+        blocks[2]["elements"][1]["value"] = "Idle"
+        coord.data = self.client._parse_sai_discovery(blocks)
+        summary = (await export(hass, entry))["alarm_memory"]
+        self.assertEqual(summary["reset_all_descriptors"], [])
+        self.assertEqual(summary["zones_with_memory"], 0)
+        self.assertEqual(summary["areas_with_memory"], 0)
+        self.assertEqual(summary["areas_with_last_alarm"], 1)
+
     async def test_timeout_and_late_reply(self):
         self.client._writer = types.SimpleNamespace(write=Mock(), drain=AsyncMock())
         with self.assertRaises(api.ByAlarmConnectionError):

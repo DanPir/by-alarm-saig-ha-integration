@@ -54,6 +54,19 @@ Keep communicator readings, panel battery faults and the aggregate
 SomeDeviceBatteryLow indication distinct. A general fault indication
 does not identify a specific device or provide a battery percentage.
 
+## Alarm memory
+
+The observed SAIG2 discovery advertised `SFE_Cmd_MemResetAll` on
+`SS_SaiPlant_All_Saig2`. Its scope, payload and required permissions are
+unconfirmed. Keep the dialog read-only until these are verified.
+
+The downloaded `data.alarm_memory` summary separates current area and
+zone memory from areas listing a previous alarm. Compare fresh snapshots
+before and after a normal reset in VIEW. No names, identifiers or raw
+command values are included. An empty `reset_all_descriptors` list means
+that discovery did not advertise the command in the global block.
+Missing flags give no information about authorization.
+
 ## Follow-up work
 
 - Validate early exit termination and the Home Assistant arming display
