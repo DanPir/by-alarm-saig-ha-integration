@@ -289,7 +289,7 @@ function byAlarmCountdown(panel, now) {
   };
 }
 
-const alarmTones = { memory: "#d32f2f", opened: "#1565c0", excluded: "#fdd835" };
+const alarmTones = { memory: "#d32f2f", opened: "#1565c0", excluded: "#8e44c5" };
 
 function byAlarmTone(state, data) {
   if (state === "triggered" || data.active) return alarmTones.memory;
@@ -464,7 +464,7 @@ function openByAlarmDialog(root, id, openNative) {
       row(it ? "Ultimo allarme" : "Last alarm", data.last, false, "mdi:history", "", none);
     }
     row(it ? "Zone aperte" : "Open zones", data.opened, !!data.opened.length, "mdi:door-open", alarmTones.opened, none);
-    row(it ? "Zone escluse" : "Excluded zones", data.excluded, !!data.excluded.length, "mdi:shield-off-outline", alarmTones.excluded, none, "#212121");
+    row(it ? "Zone escluse" : "Excluded zones", data.excluded, !!data.excluded.length, "mdi:shield-off-outline", alarmTones.excluded, none);
   }
   $("#close").onclick = () => dialog.close();
   $("#native").onclick = native;
