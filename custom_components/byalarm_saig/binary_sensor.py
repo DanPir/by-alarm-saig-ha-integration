@@ -196,12 +196,15 @@ class ByAlarmZoneOpenedSensor(CoordinatorEntity[ByAlarmCoordinator], BinarySenso
         zone = self._zone
         if not zone:
             return {}
-        return {
+        attributes = {
             "numero_zona": zone.zone_id,
             "esclusa": zone.excluded,
             "temporizzata": zone.timed,
             "stato_allarme": zone.alarm_info,
         }
+        if self.coordinator.data.saig2 and zone.armed is not None:
+            attributes["inserita"] = zone.armed
+        return attributes
 
 
 class ByAlarmZoneTamperSensor(CoordinatorEntity[ByAlarmCoordinator], BinarySensorEntity):

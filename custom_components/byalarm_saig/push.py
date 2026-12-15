@@ -12,6 +12,7 @@ from .api import (
     SystemStatus,
     _parse_area_states,
     _saig2_area_alarm,
+    parse_gateway_bool,
 )
 
 Changes = dict[tuple[int, str], str | bool | list[int]]
@@ -37,10 +38,9 @@ def parse_changes(message: dict, targets: dict[int, list[str]]) -> Changes:
             if name not in targets[key]:
                 continue
             if name in ZONE_FLAGS or name == "SFE_State_ExitTimeBuzzer":
-                if type(value) is bool:
-                    changes[key, name] = value
-                elif value in ("True", "False"):
-                    changes[key, name] = value == "True"
+                flag = parse_gateway_bool(value)
+                if flag is not None:
+                    changes[key, name] = flag
             elif name == "SFE_State_AlarmInfo" or name in ANOMALY_FIELDS:
                 if isinstance(value, str) and value in ("Idle", "Alarm", "Memory"):
                     changes[key, name] = value

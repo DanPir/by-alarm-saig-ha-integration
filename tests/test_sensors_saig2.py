@@ -62,7 +62,10 @@ for name in ("homeassistant", "homeassistant.components", "homeassistant.helpers
     _mod(name)
 _mod("homeassistant.components.binary_sensor", BinarySensorDeviceClass=BinarySensorDeviceClass,
      BinarySensorEntity=object, BinarySensorEntityDescription=BinarySensorEntityDescription)
-_mod("homeassistant.const", EntityCategory=EntityCategory)
+_mod("homeassistant.components.sensor", SensorEntity=object,
+     SensorDeviceClass=types.SimpleNamespace(BATTERY="battery"),
+     SensorStateClass=types.SimpleNamespace(MEASUREMENT="measurement"))
+_mod("homeassistant.const", EntityCategory=EntityCategory, PERCENTAGE="%")
 _mod("homeassistant.config_entries", ConfigEntry=object)
 _mod("homeassistant.core", HomeAssistant=object, callback=lambda f: f)
 _mod("homeassistant.exceptions", ConfigEntryAuthFailed=Exception, ConfigEntryNotReady=Exception)
@@ -83,6 +86,7 @@ def _load(sub):
 
 
 api = _load("api"); const = _load("const"); _load("coordinator"); bs = _load("binary_sensor")
+sensor = _load("sensor")
 
 ANOM = ["DeviceTamper", "ControlUnitNoLink", "MainsACAbsent", "LowBattery", "BatteryDisconnected",
         "BatteryShortCircuit", "BatteryInefficiency", "PSTNNoLine", "GSMNoLine", "GSMJamming", "SomeDeviceBatteryLow"]
@@ -127,6 +131,30 @@ def setup(data):
 
 
 class TestSensorsSaig2(unittest.TestCase):
+    def test_inserita_preserves_open_state_and_entity_ids(self):
+        baseline = setup(status(plus()))
+        key = "D_zone_30001_opened"
+        self.assertNotIn("inserita", baseline[key].extra_state_attributes)
+        for raw, expected in (("True", True), ("False", False), (True, True), (False, False),
+                              (None, None), ("unknown", None), (1, None), ([], None)):
+            with self.subTest(raw=raw):
+                blocks = plus()
+                blocks[-1]["elements"].append({"sfetype": "SFE_State_Armed", "value": raw})
+                entities = setup(status(blocks[::-1]))
+                self.assertEqual(entities.keys(), baseline.keys())
+                self.assertFalse(entities[key].is_on)
+                attrs = entities[key].extra_state_attributes
+                if expected is None:
+                    self.assertNotIn("inserita", attrs)
+                else:
+                    self.assertIs(attrs["inserita"], expected)
+
+    def test_original_saig_omits_inserita(self):
+        block = plus()[-1]
+        block["elements"].append({"sfetype": "SFE_State_Armed", "value": True})
+        ids = setup(status([{"sstype": "SS_Service_Saig"}, block]))
+        self.assertNotIn("inserita", ids["D_zone_30001_opened"].extra_state_attributes)
+
     def test_niente_sensori_generali_finti(self):
         ids = setup(status(plus()))
         for finto in ("zone_tamper", "zone_mask", "device_tamper_alarm",
@@ -206,6 +234,56 @@ class TestSensorsSaig2(unittest.TestCase):
         self.assertTrue(ids["D_maintenance"].is_on)
 
 
+class TestCommunicatorBattery(unittest.TestCase):
+    def discover(self, blocks):
+        coord = types.SimpleNamespace(data=status(blocks))
+        hass = types.SimpleNamespace(data={const.DOMAIN: {"e1": coord}})
+        out = []
+        asyncio.run(sensor.async_setup_entry(hass, Entry(), out.extend))
+        return out
+
+    def communicator(self, value, key=42):
+        return {"sstype": "SS_SaiPlant_MobileCommunicator", "idsf": key, "elements": [
+            {"sfetype": "SFE_State_DeviceBatteryLevel", "value": value}]}
+
+    def test_only_discovered_plus_communicators(self):
+        self.assertEqual(self.discover(plus()), [])
+        self.assertEqual(self.discover([{"sstype": "SS_Service_Saig"}, self.communicator("95")]), [])
+        self.assertEqual(self.discover(plus() + [self.communicator("95", None)]), [])
+
+    def test_identity_survives_reordered_discovery_and_poll(self):
+        first, second = self.discover(plus() + [self.communicator("100"), self.communicator(0, 43)])
+        reordered = [self.communicator("80", 43), self.communicator("0")] + plus()
+        first.coordinator.data = status(reordered)
+        self.assertEqual((first.native_value, second.native_value), (0, 80))
+        by_id = {entity._attr_unique_id: entity.native_value for entity in self.discover(reordered)}
+        self.assertEqual(by_id, {first._attr_unique_id: 0, second._attr_unique_id: 80})
+
+    def test_metadata_and_independent_readings(self):
+        first, second = self.discover([self.communicator("95"), self.communicator(0, 43)] + plus())
+        self.assertEqual((first.native_value, second.native_value), (95, 0))
+        self.assertNotEqual(first._attr_unique_id, second._attr_unique_id)
+        self.assertEqual(first._attr_device_info["identifiers"], {(const.DOMAIN, "D")})
+        self.assertEqual(first._attr_device_class, "battery")
+        self.assertEqual(first._attr_native_unit_of_measurement, "%")
+        self.assertEqual(first._attr_state_class, "measurement")
+        self.assertIsNone(getattr(first, "_attr_entity_category", None))
+        first.coordinator.data = status(plus() + [self.communicator("100", 43)])
+        self.assertIsNone(first.native_value)
+        self.assertEqual(second.native_value, 100)
+
+    def test_unknown_and_recovery(self):
+        missing = dict(self.communicator(None), elements=[])
+        entity, = self.discover(plus() + [missing])
+        self.assertIsNone(entity.native_value)
+        for value in (True, False, -1, 101, "101", None, "", "95%", "unknown", 1.5, [], "9" * 5000):
+            with self.subTest(value=value):
+                entity.coordinator.data = status(plus() + [self.communicator(value)])
+                self.assertIsNone(entity.native_value)
+        entity.coordinator.data = status(plus() + [self.communicator("0")])
+        self.assertEqual(entity.native_value, 0)
+
+
 class TestTraduzioni(unittest.TestCase):
     """Ogni chiave di traduzione usata dai sensori nuovi esiste in strings.json, en.json e it.json,
     con gli stessi segnaposto."""
@@ -217,7 +295,9 @@ class TestTraduzioni(unittest.TestCase):
         keys.update({"zone_masked": {"zone"}, "keyboard_tamper": {"device"}, "expansion_tamper": {"device"}})
         for f in ("strings.json", "translations/en.json", "translations/it.json"):
             with open(os.path.join(PKG, f), encoding="utf-8") as file:
-                d = json.load(file)["entity"]["binary_sensor"]
+                entities = json.load(file)["entity"]
+            self.assertTrue(entities["sensor"][sensor.CommunicatorBatterySensor._attr_translation_key]["name"])
+            d = entities["binary_sensor"]
             for k, ph in keys.items():
                 self.assertIn(k, d, f"{k} manca in {f}")
                 self.assertEqual(set(re.findall(r"{(\w+)}", d[k]["name"])), ph, f"{k} in {f}")

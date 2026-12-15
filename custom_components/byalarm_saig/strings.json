@@ -77,6 +77,9 @@
         }
       }
     },
+    "sensor": {
+      "gsm_battery": { "name": "Batteria comunicatore GSM" }
+    },
     "binary_sensor": {
       "area_alarm": { "name": "Allarme in corso" },
       "area_alarm_memory": { "name": "Allarme in memoria" },
