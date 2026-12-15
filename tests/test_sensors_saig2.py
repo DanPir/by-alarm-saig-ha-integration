@@ -259,7 +259,7 @@ class TestCommunicatorBattery(unittest.TestCase):
         self.assertEqual(first._attr_device_class, "battery")
         self.assertEqual(first._attr_native_unit_of_measurement, "%")
         self.assertEqual(first._attr_state_class, "measurement")
-        self.assertEqual(first._attr_entity_category, EntityCategory.DIAGNOSTIC)
+        self.assertIsNone(getattr(first, "_attr_entity_category", None))
         first.coordinator.data = status(plus() + [self.communicator("100", 43)])
         self.assertIsNone(first.native_value)
         self.assertEqual(second.native_value, 100)

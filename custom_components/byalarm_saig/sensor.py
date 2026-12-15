@@ -1,9 +1,9 @@
-"""Diagnostic sensors for By-alarm Plus mobile communicators."""
+"""Sensors for By-alarm Plus mobile communicators."""
 from __future__ import annotations
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import PERCENTAGE, EntityCategory
+from homeassistant.const import PERCENTAGE
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -32,7 +32,6 @@ class CommunicatorBatterySensor(CoordinatorEntity[ByAlarmCoordinator], SensorEnt
 
     _attr_has_entity_name = True
     _attr_translation_key = "gsm_battery"
-    _attr_entity_category = EntityCategory.DIAGNOSTIC
     _attr_device_class = SensorDeviceClass.BATTERY
     _attr_native_unit_of_measurement = PERCENTAGE
     _attr_state_class = SensorStateClass.MEASUREMENT
