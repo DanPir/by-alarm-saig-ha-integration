@@ -73,6 +73,7 @@ class ObservationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(report["alarm_memory"], {
             "last_update_success": True, "areas_with_memory": 1, "zones_with_memory": 1,
             "areas_with_last_alarm": 1,
+            "reset_enable_samples": {},
             "reset_all_descriptors": [{"value_kind": "string", "flags": {"allowed": False},
                                        "enable_present": False}],
         })
@@ -93,6 +94,30 @@ class ObservationTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(descriptor["enable_present"])
             self.assertEqual(descriptor["flags"], {} if expected is None else {"enable": expected})
             self.assertNotIn("private-canary", json.dumps(descriptor))
+
+    def test_reset_samples_separate_sessions_and_unknown_flags(self):
+        from test_panels import area, zone, status
+
+        descriptor = {"sfetype": "SFE_Cmd_MemResetAll", "enable": True}
+        plant = {"sstype": "SS_SaiPlant_All_Saig2", "elements": [descriptor]}
+        blocks = [plant, area(10, "A", "Dis", "[1]"), zone(20, 1, "private-canary")]
+        self.observer.snapshot_received(status(blocks))
+        blocks[-1] = zone(20, 1, "private-canary", alarm_info="Memory")
+        self.observer.snapshot_received(status(blocks))
+        descriptor["enable"] = False
+        self.observer.snapshot_received(status(blocks))
+        del descriptor["enable"]
+        self.observer.snapshot_received(status(blocks))
+        self.observer.snapshot_received(status([plant]))
+        self.assertEqual(self.observer.reset_samples(), {
+            "no_memory_reported": {"true": 1},
+            "memory_present": {"true": 1, "false": 1, "unknown": 1},
+            "incomplete": {"unknown": 1},
+        })
+        self.client.ws_sessions += 1
+        self.assertEqual(self.observer.reset_samples(), {})
+        self.observer.snapshot_received(status(blocks))
+        self.assertEqual(self.observer.reset_samples(), {"memory_present": {"unknown": 1}})
 
     async def test_timeout_and_late_reply(self):
         self.client._writer = types.SimpleNamespace(write=Mock(), drain=AsyncMock())

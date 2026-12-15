@@ -20,5 +20,6 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: ConfigE
             "zones_with_memory": sum(z.alarm_info == ZONE_ALARM_MEMORY for z in status.zones),
             "areas_with_last_alarm": sum(bool(a.zone_alarms) for a in status.areas),
             "reset_all_descriptors": status.memory_reset_descriptors,
+            "reset_enable_samples": coordinator.ws_observer.reset_samples(),
         }
     return report

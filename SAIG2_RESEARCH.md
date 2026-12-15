@@ -105,6 +105,14 @@ command values are included. An empty `reset_all_descriptors` list means
 that discovery did not advertise the command in the global block.
 Missing flags give no information about authorization.
 
+For comparison within one session, `data.alarm_memory.reset_enable_samples`
+counts successful full reads by memory state and observed `enable` value.
+Reads merged with concurrent push updates are skipped. Missing or ambiguous
+descriptors and unrecognized flags count as `unknown`. Compare
+`memory_present` and `no_memory_reported` with unchanged permissions.
+Reconnecting or reloading starts a new sample set. A positive flag alone
+does not validate the reset request or establish its scope.
+
 ## M7 — Event log discovery
 
 The same manual describes **View entire log** for keypad access. Whether
