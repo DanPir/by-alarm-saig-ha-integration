@@ -29,20 +29,19 @@ test("reset requires current memory, explicit enable and disarmed state", () => 
     memory_reset_available: true, zone_ultimo_allarme: ["A"] } }), false);
 });
 
-test("blocked reset stays visible, explains why and cancels pending confirmation", () => {
+test("blocked reset stays visible, explains why and rejects stale clicks", () => {
   const nodes = {};
-  const box = { dataset: { question: "?" }, querySelector: key => nodes[key] = { focus() {} } };
+  const box = { querySelector: key => nodes[key] = { focus() {} } };
   const panel = { state: "disarmed", attributes: {
     allarme_in_memoria: true, memory_reset_available: true } };
   const update = context.bindMemoryReset(box, () => panel, () => assert.fail("unexpected write"), () => true);
   update();
-  nodes["#reset-start"].onclick();
   panel.attributes.memory_reset_available = false;
+  nodes["#reset-start"].onclick();
   panel.attributes.memory_reset_blocker = "disabled";
   update();
   assert.equal(box.hidden, false);
   assert.equal(nodes["#reset-start"].disabled, true);
-  assert.equal(nodes["#confirm-reset"].hidden, true);
   assert.match(nodes["[role=status]"].textContent, /disabilitato/);
   panel.attributes.memory_reset_available = true;
   update();
@@ -53,31 +52,23 @@ test("blocked reset stays visible, explains why and cancels pending confirmation
   assert.equal(box.hidden, true);
 });
 
-test("reset cancels, sends once and invalidates a stale confirmation", () => {
+test("one tap resets memory and a second tap cannot duplicate a pending request", async () => {
   const nodes = {};
-  const box = { dataset: { question: "?", result: "done" },
-    querySelector: key => nodes[key] = { focus() {} } };
-  let panel = { state: "disarmed", attributes: Object.freeze({
-    zone_in_memoria: ["A"], memory_reset_available: true }) };
+  const box = { querySelector: key => nodes[key] = {} };
+  let panel = { state: "disarmed", attributes: {
+    zone_in_memoria: ["A"], memory_reset_available: true } };
   let sends = 0;
   const update = context.bindMemoryReset(box, () => panel, () => sends++);
-  const click = key => nodes[key].onclick({ currentTarget: nodes[key] });
   update();
-  click("#reset-start");
+  const button = nodes["#reset-start"];
+  const first = button.onclick();
+  assert.equal(sends, 1);
   update();
-  assert.equal(nodes["[role=status]"].textContent, "?");
-  click("#cancel-reset");
-  assert.equal(nodes["[role=status]"].textContent, "");
-  click("#reset-start");
-  click("#reset-send");
-  click("#reset-send");
+  assert.equal(button.disabled, true);
+  await button.onclick();
+  await first;
   assert.equal(sends, 1);
-  assert.deepEqual(panel.attributes.zone_in_memoria, ["A"]);
-  click("#reset-start");
-  panel = { ...panel };
-  click("#reset-send");
-  assert.equal(nodes["[role=status]"].textContent, "");
-  assert.equal(sends, 1);
+  assert.equal(button.disabled, false);
   panel = null;
   update();
   assert.equal(box.hidden, true);

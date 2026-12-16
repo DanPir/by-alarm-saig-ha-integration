@@ -415,13 +415,12 @@ or dashboard YAML is required. Reload the dashboard after updating the card.
 The dialog shows the estimated exit countdown when available, area-specific alarm
 controls, alarm memory, open zones and excluded zones. The lists are read-only.
 
-**Experimental global reset (SAIG2)**. The extended dialog asks for confirmation
-before calling `byalarm_saig.reset_alarm_memory`. A direct action call skips the
-dialog. The gateway must advertise the command as enabled and report a single
-visible, disarmed area with memory. Other areas may still be affected. The
-request uses a serialized list containing the logical area ID observed in VIEW.
-Multi-area scope remains unverified. Only visible memory is checked
-afterwards. Check VIEW if the result is uncertain. No write is retried.
+**Reset alarm memory (SAIG2)**. Tapping the button immediately calls
+`byalarm_saig.reset_alarm_memory` without a confirmation prompt. The gateway
+must report a single visible, disarmed area with memory and enable the command.
+The request uses the logical area ID. The integration checks visible memory
+afterwards and never retries the write. Tested on a single-area installation.
+The scope on multi-area systems remains unverified.
 
 An excluded zone may also be open. Choose **Open native panel** for the
 standard Home Assistant dialog, including history and settings.

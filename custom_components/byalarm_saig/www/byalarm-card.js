@@ -487,39 +487,30 @@ const resetReasons = new Map([
 
 function bindMemoryReset(box, currentPanel, send, italian = () => false) {
   const start = box.querySelector("#reset-start");
-  const actions = box.querySelector("#confirm-reset");
-  const cancel = box.querySelector("#cancel-reset");
-  const confirm = box.querySelector("#reset-send");
   const message = box.querySelector("[role=status]");
-  let step = "idle", previous;
+  let pending = false;
   function update() {
     const panel = currentPanel();
     box.hidden = panel?.state !== "disarmed" || !byAlarmSummary(panel.attributes).active;
-    start.disabled = !canResetMemory(panel);
-    if (start.disabled || previous !== panel) step = "idle";
-    previous = panel;
-    start.hidden = step === "confirm";
-    actions.hidden = !start.hidden;
-    if (!box.hidden && start.disabled) {
+    start.disabled = pending || !canResetMemory(panel);
+    if (!box.hidden && !pending && start.disabled) {
       const reason = resetReasons.get(panel.attributes.memory_reset_blocker) ??
         ["Reset unavailable. Check the integration version.", "Reset non disponibile. Verifica la versione dell’integrazione."];
       message.textContent = reason[italian() ? 1 : 0];
     } else {
-      message.textContent = step === "confirm" ? box.dataset.question : "";
+      message.textContent = "";
     }
   }
-  start.onclick = () => {
-    step = "confirm";
-    update();
-    if (!box.hidden && !actions.hidden) cancel.focus();
-  };
-  cancel.onclick = confirm.onclick = event => {
-    if (step !== "confirm") return;
-    const submit = event.currentTarget === confirm && currentPanel() === previous && canResetMemory(previous);
-    step = "idle";
-    update();
-    if (submit) return send();
-    if (!box.hidden) start.focus();
+  start.onclick = async () => {
+    if (pending || !canResetMemory(currentPanel())) return;
+    pending = true;
+    start.disabled = true;
+    try {
+      await send();
+    } finally {
+      pending = false;
+      update();
+    }
   };
   return update;
 }
@@ -566,7 +557,7 @@ function openByAlarmDialog(root, id, openNative) {
       section.active ha-icon { color:var(--tone) }
       section.active b { background:var(--tone); color:var(--ink) }
       #reset { text-align:center; margin-bottom:8px }
-      #reset-start, #reset-send { color:var(--error-color); font-weight:500 }
+      #reset-start { color:var(--error-color); font-weight:500 }
       #reset-start:disabled { color:var(--secondary-text-color); cursor:default; background:transparent }
       #reset [role=status] { color:var(--secondary-text-color); font-size:14px }
       footer { text-align:end }
@@ -580,9 +571,6 @@ function openByAlarmDialog(root, id, openNative) {
       <div id="reset" hidden>
         <button id="reset-start"></button>
         <div role="status"></div>
-        <div id="confirm-reset" hidden>
-          <button id="cancel-reset"></button><button id="reset-send"></button>
-        </div>
       </div>
       <footer><button id="native"></button></footer>
     </dialog>`;
@@ -667,10 +655,6 @@ function openByAlarmDialog(root, id, openNative) {
     const shield = $("#center ha-icon");
     if (language !== hass.language || !last) {
       $("#reset-start").textContent = it ? "Azzera memoria allarme" : "Reset alarm memory";
-      $("#cancel-reset").textContent = it ? "Annulla" : "Cancel";
-      $("#reset-send").textContent = it ? "Azzera" : "Reset";
-      reset.dataset.question = it ? "Comando globale sperimentale. Potrebbe cancellare le memorie di tutte le aree, anche quelle non visibili. Procedere?" :
-        "Experimental global command. This may erase memories in all areas, including hidden ones. Continue?";
     }
     updateReset();
     if (panel === last && language === hass.language) {
