@@ -59,22 +59,26 @@ class ByAlarmCard extends HTMLElement {
       if (this._hass) this._innerCard.hass = this._hass;
 
       this.innerHTML = "";
-      this.appendChild(this._innerCard);
-      this._immediate = bindImmediate(this, () => this._hass, this._config.entity, active => {
+      // One HA surface for the native tile, immediate actions and switch.
+      const surface = document.createElement("ha-card");
+      surface.style.cssText = "display:flex;flex-direction:column;position:relative;" +
+        "height:100%;box-sizing:border-box;overflow:hidden;";
+      this.appendChild(surface);
+      this._innerCard.style.cssText = "flex:1 1 auto;min-height:0;" +
+        "--ha-card-background:transparent;--ha-card-border-width:0px;" +
+        "--ha-card-border-color:transparent;--ha-card-box-shadow:none;";
+      surface.appendChild(this._innerCard);
+      this._immediate = bindImmediate(surface, () => this._hass, this._config.entity, active => {
         this._innerCard.setConfig({ ...tile, features: active ? [] : tile.features });
         this._schedulePatch();
-      });
+      }, true);
       this._immediate.update();
-      this.style.position = "relative";
-      this.style.display = "flex";
-      this.style.flexDirection = "column";
-      this._innerCard.style.flex = "1 1 auto";
-      this._innerCard.style.minHeight = "0";
+      this.style.display = "block";
       this._indicators = document.createElement("div");
       this._indicators.style.cssText = "position:absolute;inset-inline-end:12px;top:17px;" +
         "display:flex;align-items:center;gap:4px;pointer-events:none;white-space:nowrap;" +
         "font-size:12px;font-weight:500;line-height:20px;font-variant-numeric:tabular-nums;";
-      this.appendChild(this._indicators);
+      surface.appendChild(this._indicators);
       this._clock = document.createElement("span");
       this._clock.hidden = true;
       this._clock.style.cssText = "background:var(--primary-background-color);color:var(--primary-text-color);" +
@@ -119,13 +123,15 @@ class ByAlarmCard extends HTMLElement {
     if (!this._indicators) return;
     const badges = [...this._indicators.children].filter(el => el !== this._clock);
     const budget = this.clientWidth - 180 - (this._clock.hidden ? 0 : this._clock.offsetWidth + 4);
-    const compact = badges.length * 48 > budget;
+    const room = this._immediate?.fit(budget - badges.length * 28) || 0;
+    this._indicators.style.insetInlineEnd = (12 + room) + "px";
+    const compact = badges.length * 48 > budget - room;
     for (const badge of badges) {
       badge.firstElementChild.style.display = compact ? "none" : "inline-flex";
     }
     const info = this._innerCard.shadowRoot?.querySelector("ha-tile-info, .info");
     if (info) {
-      const width = this._indicators.offsetWidth;
+      const width = this._indicators.offsetWidth + room;
       info.style.marginInlineEnd = width ? (width + 8) + "px" : "";
     }
   }
@@ -321,11 +327,11 @@ class ByAlarmCard extends HTMLElement {
   }
 
   getCardSize() {
-    return (this._innerCard?.getCardSize?.() ?? 4) + (this._hasImmediate() ? 1 : 0);
+    return (this._innerCard?.getCardSize?.() ?? 4) + (this._manyImmediate() ? 1 : 0);
   }
 
-  _hasImmediate() {
-    return !!this._hass?.states[this._config?.entity]?.attributes.immediate_insert_modes?.length;
+  _manyImmediate() {
+    return this._hass?.states[this._config?.entity]?.attributes.immediate_insert_modes?.length > 2;
   }
 
   /**
@@ -337,7 +343,7 @@ class ByAlarmCard extends HTMLElement {
   getGridOptions() {
     const grid = this._innerCard?.getGridOptions?.() ??
       { columns: 6, rows: 2, min_columns: 6, min_rows: 2 };
-    return this._hasImmediate() ? { ...grid, rows: 3, min_rows: 3 } : grid;
+    return this._manyImmediate() ? { ...grid, rows: 3, min_rows: 3 } : grid;
   }
 
   static getStubConfig(hass) {
@@ -482,7 +488,7 @@ function immediateModes(panel) {
 }
 
 // Each surface owns its selection. Never change the native tile's service calls.
-function bindImmediate(parent, getHass, id, onActive) {
+function bindImmediate(parent, getHass, id, onActive, compact = false) {
   const host = document.createElement("div");
   host.style.flex = "none";
   parent.appendChild(host);
@@ -490,8 +496,13 @@ function bindImmediate(parent, getHass, id, onActive) {
   dom.innerHTML = `
     <style>
       label, section { display:flex; align-items:center; gap:8px; padding:4px 12px }
-      label { justify-content:space-between; cursor:pointer; font-size:14px; min-height:32px }
+      label { justify-content:space-between; cursor:pointer; font-size:14px; min-height:32px;
+        padding-bottom:8px; color:var(--primary-text-color) }
+      label.compact { position:absolute; inset-inline-end:12px; top:7px; padding:0;
+        min-height:40px; gap:6px; font-size:12px; font-weight:500; white-space:nowrap }
       section { flex-wrap:wrap }
+      label.compact + [role=alert]:not(:empty) { padding-bottom:8px }
+      section:has(+ label.compact) { padding:2px 12px 10px }
       button { flex:1 1 92px; overflow-wrap:anywhere; background:var(--primary-color); color:var(--text-primary-color,white);
         font:inherit; border:0; border-radius:12px; padding:8px; cursor:pointer }
       input { appearance:none; margin:0; width:36px; height:20px; border-radius:12px;
@@ -505,6 +516,9 @@ function bindImmediate(parent, getHass, id, onActive) {
     </style>
     <section></section><label><span></span><input type="checkbox" role="switch"></label>
     <div role="alert"></div>`;
+  const label = dom.querySelector("label");
+  const caption = dom.querySelector("span");
+  if (compact) label.className = "compact";
   const toggle = dom.querySelector("input");
   const actions = dom.querySelector("section");
   const error = dom.querySelector("[role=alert]");
@@ -527,7 +541,9 @@ function bindImmediate(parent, getHass, id, onActive) {
     const key = JSON.stringify([active, sending, modes, it, current?.attributes.partial_mode_mapping]);
     if (key === previous) return;
     previous = key;
-    dom.querySelector("span").textContent = it ? "Attivazione immediata" : "Immediate activation";
+    const full = it ? "Attivazione immediata" : "Immediate activation";
+    caption.textContent = compact ? (it ? "Immediata" : "Immediate") : full;
+    if (compact) label.title = toggle.ariaLabel = full;
     actions.replaceChildren();
     if (!active) return;
     for (const mode of modes) {
@@ -556,7 +572,12 @@ function bindImmediate(parent, getHass, id, onActive) {
     }
   }
   toggle.onchange = () => { error.textContent = ""; update(); };
-  return { update, reset() { toggle.checked = false; error.textContent = ""; update(); } };
+  function fit(space) {
+    if (!compact || host.hidden) return 0;
+    caption.hidden = space < 116;
+    return label.offsetWidth + 8;
+  }
+  return { update, fit, reset() { toggle.checked = false; error.textContent = ""; update(); } };
 }
 
 function byAlarmModes(panel) {
