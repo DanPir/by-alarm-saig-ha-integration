@@ -9,18 +9,19 @@ app. This is not an official Vimar integration.
 We observed both differences on one SAIG2 installation. Behavior may vary
 with the VIEW version, panel firmware and installation settings.
 
-- **Exit countdown that follows the panel.** The custom card shows an
-  [estimated countdown](#estimated-exit-countdown-on-by-alarm-plus). In our
-  tests, closing the door configured to end the exit delay armed the system
-  before the 120 seconds elapsed. With live push, the card immediately
-  stopped counting when the panel reported the end of the exit phase.
-  This also works without selecting the separate **Immediate** switch.
+- **Exit countdown.** VIEW for Android showed no countdown during the exit
+  delay. The custom card shows an [estimated countdown](#estimated-exit-countdown-on-by-alarm-plus)
+  based on the configured exit delay and follows the panel's actual state.
+  In our tests, closing a door configured to end the exit delay armed the
+  system before the configured timeout expired. With live push, the card
+  stopped counting as soon as the panel reported the end of the exit phase.
+  This works even with the **Immediate** switch off.
 - **Warnings tailored to the selected partial.** VIEW for Android listed
-  an active study PIR even though Night did not monitor it. After learning
-  Night, the extended Home Assistant dialog skipped that warning. Repeated
-  Night attempts succeeded with the PIR active, without requesting an
-  exclusion. An open window monitored by Night still appears in the prompt.
-  The compact card keeps all open zones visible.
+  an active PIR even though PAR A did not monitor it. Once Home Assistant
+  learned which zones PAR A monitors, the extended dialog skipped that
+  warning. We repeatedly armed PAR A with the PIR active without requesting
+  an exclusion. An open window monitored by PAR A still appears in the
+  prompt. The compact card keeps all open zones visible.
 
 **After changing the panel configuration**, arm each partial you use at
 least once with no exclusions. Let any exit delay finish and wait for a
@@ -544,7 +545,7 @@ attribute `zone_aperte_per_parziale` lists open candidates by learned partial.
 ## By-alarm Plus arming refused (error 23)
 
 For full and partial arming, Home Assistant can show a message such as
-"The panel rejected arming (error 23). Zones active during the attempt: Study PIR."
+"The panel rejected arming (error 23). Zones active during the attempt: PIR."
 
 In a SAIG2 test the gateway returned error 23 with an empty result list.
 The code indicates a system block and does not identify its cause. The
