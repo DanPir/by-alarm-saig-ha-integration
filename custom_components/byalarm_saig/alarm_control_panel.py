@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import logging
 import time
 
@@ -245,6 +247,8 @@ class ByAlarmPanel(CoordinatorEntity[ByAlarmCoordinator], AlarmControlPanelEntit
             profiles = getattr(self.coordinator, "profiles", None)
             if profiles and self.coordinator.last_update_success:
                 attrs["zone_aperte_per_parziale"] = profiles.partial_warnings(area, zones)
+            if self._entry.options.get(CONF_EXTENDED_DIALOG) is True:
+                attrs["exclusion_confirmations"] = self._exclusion_confirmations()
             attrs["raw_area_status"] = area.raw_area_status
         attrs["zone_aperte"] = [z.name for z in zones if z.opened]
         attrs["zone_tamper"] = [z.name for z in zones if z.tamper]
@@ -252,6 +256,54 @@ class ByAlarmPanel(CoordinatorEntity[ByAlarmCoordinator], AlarmControlPanelEntit
         # SFE_State_ZoneAlarm: zone dell'ultimo allarme, restano finche' la memoria non viene azzerata (By-alarm Plus)
         attrs["zone_ultimo_allarme"] = [z.name for z in zones if z.zone_id in area.zone_alarms]
         return attrs
+
+    def _exclusion_confirmations(self) -> dict[str, str]:
+        """Bind the preview to all open zones, including those outside the partial."""
+        area = self._area()
+        status = self.coordinator.data
+        if (not self.coordinator.last_update_success or not status or not status.saig2
+                or not area or area.idsf != self._area_idsf or area.raw_insert_state != "Dis"
+                or self.alarm_state != AlarmControlPanelState.DISARMED or self._pending
+                or not area.exit_known or area.exit_time or not isinstance(area.zone_ids, list)
+                or not area.zone_ids or any(type(i) is not int or i <= 0 for i in area.zone_ids)):
+            return {}
+        zones = [z for z in status.zones if z.zone_id in area.zone_ids]
+        if (sorted(z.zone_id for z in zones) != sorted(area.zone_ids)
+                or len(set(area.zone_ids)) != len(area.zone_ids)
+                or any(not z.opening_known or not z.exclusion_known or type(z.idsf) is not int
+                       for z in zones)):
+            return {}
+        active = {z.idsf for z in zones if z.opened and not z.excluded}
+        if not active:
+            return {}
+        snapshot = sorted((z.zone_id, z.idsf, z.name, z.opened, z.excluded) for z in zones)
+        result = {}
+        for mode in INSERT_MODES:
+            descriptor = area.insert_modes.get(mode, {})
+            if parse_gateway_bool(descriptor.get("inhibitZonesAllowed")) is not True:
+                continue
+            relevant = self._relevant_activity(mode, active)
+            if relevant:
+                payload = [area.idsf, mode, self._partials.get(mode), snapshot, sorted(relevant)]
+                result[mode] = hashlib.sha256(json.dumps(payload).encode()).hexdigest()
+        return result
+
+    async def async_arm_with_exclusions(self, mode: str, immediate: bool, confirmation: str) -> None:
+        """One explicit, area-wide request. Never silently retry a refusal."""
+        def valid():
+            return (bool(confirmation) and self._entry.options.get(CONF_EXTENDED_DIALOG) is True
+                    and self._exclusion_confirmations().get(mode) == confirmation
+                    and (not immediate or mode in self._immediate_modes()))
+
+        if not valid():
+            raise HomeAssistantError("Exclusion preview expired or unavailable. Review the zones again.")
+        await self.coordinator.async_refresh()
+        if not valid():
+            raise HomeAssistantError("Zone state or permissions changed. Review the zones again.")
+        await self._run_command(
+            mode, self.coordinator.async_arm(mode, self._area_idsf, special=immediate, inhibit=True),
+            immediate=immediate, inhibit=True,
+        )
 
     def _immediate_modes(self) -> list[str]:
         """Return modes with explicit immediate activation permission for this area."""
@@ -419,7 +471,7 @@ class ByAlarmPanel(CoordinatorEntity[ByAlarmCoordinator], AlarmControlPanelEntit
         finally:
             self._resetting = False
 
-    async def _run_command(self, target: str, coro, *, immediate=False) -> None:
+    async def _run_command(self, target: str, coro, *, immediate=False, inhibit=False) -> None:
         arming_plus = target != "Dis" and self._saig2_modes() is not None
         before = self._active_zone_ids() if arming_plus else set()
         attempt = None
@@ -429,7 +481,7 @@ class ByAlarmPanel(CoordinatorEntity[ByAlarmCoordinator], AlarmControlPanelEntit
             profiles = getattr(self.coordinator, "profiles", None)
             area = self._area()
             attempt = {
-                "mode": target, "immediate": immediate,
+                "mode": target, "immediate": immediate, "inhibit_requested": inhibit,
                 "profile_known": bool(profiles and area and profiles.has_profile(area, target)),
                 "open_before": len(before),
                 "relevant_before": len(self._relevant_activity(target, before)),

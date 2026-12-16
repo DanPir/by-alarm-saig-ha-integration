@@ -536,11 +536,37 @@ open zones observed in that partial. An empty list skips the prompt. An
 unknown profile falls back to all open zones. While the dialog is open, HA
 continues receiving live updates. At confirmation, a changed nonempty list
 requires a new decision. If all relevant zones have cleared, no second
-prompt is needed. Confirmation sends one normal
-request for the selected mode without forcing or inhibiting zones. A rejection
-with no matching activity still reports the gateway error. The compact card,
-general badges and standard HA service calls remain unchanged. The panel
-attribute `zone_aperte_per_parziale` lists open candidates by learned partial.
+prompt is needed. The panel attribute `zone_aperte_per_parziale` lists
+open candidates by learned partial. The compact card, general badges and
+standard HA arming actions remain unchanged.
+
+## Temporary exclusions when arming (SAIG2, experimental)
+
+In the extended dialog, **Arm normally** sends the selected command without
+requesting exclusions. **Arm with exclusions** is a separate choice for
+Full or a partial when a relevant zone is open and the panel advertises
+`inhibitZonesAllowed` for that mode. On our test system, enabling **Exclude
+zones** (*Escludi zone*) for the integration user and reloading the integration
+changed this permission from false to true for Full and PAR A. Immediate
+activation is independent and requires its own permission.
+
+**The same limitation applies in VIEW for Android.** The gateway accepts
+one area-wide flag, not a list of individually approved sensors. The prompt
+shows relevant activity based on the last known profile. The panel may
+also exclude other open zones, including a PIR outside the selected partial
+or a zone that opens after the last check. In a VIEW test, the panel
+excluded such a PIR even though PAR A armed successfully without that
+exclusion in Home Assistant.
+
+Home Assistant rechecks the preview, permissions and panel state against
+a fresh snapshot before sending the exclusion request. If they change,
+review the zones again. This narrows the timing window but cannot eliminate
+it. **After arming, check the purple Excluded zones badge and the zone
+names in the extended dialog.** They reflect exclusions reported by the
+panel, which may arrive after the arming response. If the badge is hidden
+or updates are delayed, verify the state on the keypad. Temporary exclusions
+cleared on disarm in both VIEW tests. No forced arming or automatic retry
+is sent.
 
 ## By-alarm Plus arming refused (error 23)
 
@@ -578,8 +604,9 @@ or raw replies. A gateway acknowledgement alone does not confirm arming.
 
 - On By-alarm Plus, Full Arm, Partial A and Disarm have been tested on
   hardware, including immediate activation for Full and Partial A.
-  Partials B-D have only been tested offline. Forced arming and explicit
-  zone exclusion are not supported yet.
+  Partials B-D have only been tested offline. Temporary exclusion requests
+  from Home Assistant await hardware verification. Forced arming and
+  manual inclusion or exclusion of individual zones are not supported.
 - The device password saved by VIEW Pro was stable in testing, but the
   gateway could theoretically regenerate it: if that happens, it would need
   to be updated in the integration's configuration

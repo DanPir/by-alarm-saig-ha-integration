@@ -3,7 +3,7 @@ import asyncio
 import unittest
 from unittest.mock import AsyncMock, Mock
 
-from test_panels import HomeAssistantError, api, area, coord_mod, setup, status, zone
+from test_panels import HomeAssistantError, api, const, area, coord_mod, setup, status, zone
 
 
 def sample(mode="ParA", armed=(True, False)):
@@ -23,6 +23,50 @@ class ProfileTests(unittest.TestCase):
         self.store = Mock()
         self.profiles = coord_mod.ZoneProfiles(self.store, None)
         self.profiles.observe(sample())
+
+    def exclusion_panel(self):
+        data = sample("Dis")
+        data.areas[0].insert_modes["ParA"].update(inhibitZonesAllowed=True, specialAllowed=True)
+        coord, (panel,) = setup(data, 10, {const.CONF_EXTENDED_DIALOG: True})
+        coord.profiles = self.profiles
+        coord.async_arm = AsyncMock()
+        return coord, panel, panel.extra_state_attributes["exclusion_confirmations"]["ParA"]
+
+    def test_exclusion_requires_unchanged_review(self):
+        for change in ("permission", "immediate", "zone", "other", "armed", "failed", "stale"):
+            with self.subTest(change=change):
+                coord, panel, token = self.exclusion_panel()
+                async def refresh():
+                    data = coord.data
+                    descriptor = data.areas[0].insert_modes["ParA"]
+                    if change == "permission":
+                        descriptor["inhibitZonesAllowed"] = False
+                    elif change == "immediate":
+                        descriptor["specialAllowed"] = False
+                    elif change in ("zone", "other"):
+                        data.zones[int(change == "other")].opened = False
+                    elif change == "armed":
+                        data.areas[0].insert = "Tot"
+                    elif change == "failed":
+                        coord.last_update_success = False
+                coord.async_refresh = refresh
+                with self.assertRaises(HomeAssistantError):
+                    asyncio.run(panel.async_arm_with_exclusions("ParA", True, "old" if change == "stale" else token))
+                coord.async_arm.assert_not_awaited()
+
+    def test_inhibition_is_explicit_and_never_retried(self):
+        for immediate in (False, True):
+            coord, panel, token = self.exclusion_panel()
+            coord.async_arm.side_effect = api.ByAlarmError(23, "doaction")
+            with self.assertRaises(HomeAssistantError):
+                asyncio.run(panel.async_arm_with_exclusions("ParA", immediate, token))
+            coord.async_arm.assert_awaited_once_with("ParA", 10, special=immediate, inhibit=True)
+            self.assertTrue(coord.arming_attempts[-1]["inhibit_requested"])
+
+    def test_pir_only_does_not_offer_inhibition(self):
+        coord, panel, _ = self.exclusion_panel()
+        coord.data.zones[0].opened = False
+        self.assertEqual(panel.extra_state_attributes["exclusion_confirmations"], {})
 
     def test_persistence_replacement_and_fallback(self):
         saved = self.store.async_delay_save.call_args.args[0]()

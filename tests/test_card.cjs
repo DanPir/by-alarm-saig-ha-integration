@@ -471,3 +471,29 @@ test("recheck the live partial after consent, including cancellation and cleared
   panel.attributes.zone_aperte = ["Door"];
   assert.equal(await review(() => { panel.state = "arming"; return true; }), false);
 });
+
+test("exclusions require explicit approval of the latest preview, including for Tot", async () => {
+  const panel = { state: "disarmed", attributes: {
+    partial_mode_mapping: { ParA: "armed_night" }, zone_aperte: ["Window", "PIR"],
+    zone_aperte_per_parziale: { ParA: ["Window"] },
+    exclusion_confirmations: { ParA: "first", Tot: "total" },
+  }};
+  const review = (state, ask) => context.confirmPartialAttempt(() => panel, state, ask);
+  let prompts = 0;
+  const decision = await review("armed_night", (names, mode, canExclude) => {
+    assert.equal(mode, "ParA");
+    assert.equal(canExclude, true);
+    assert.deepEqual([...names], ["Window"]);
+    prompts++;
+    panel.attributes.exclusion_confirmations.ParA = "latest";
+    return "exclude";
+  });
+  assert.equal(prompts, 2);
+  assert.equal(decision.confirmation, "latest");
+  assert.equal(decision.mode, "ParA");
+  assert.equal(await review("armed_away", () => true), true);
+  assert.equal((await review("armed_away", () => "exclude")).mode, "Tot");
+  delete panel.attributes.exclusion_confirmations.ParA;
+  assert.equal(await review("armed_night", () => "exclude"), false);
+  assert.equal(await review("armed_night", () => false), false);
+});

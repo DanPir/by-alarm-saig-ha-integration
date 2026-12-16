@@ -126,6 +126,11 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
         hass, DOMAIN, "arm_immediate", entity_domain=Platform.ALARM_CONTROL_PANEL,
         schema={vol.Required("mode"): vol.In(INSERT_MODES)}, func="async_arm_immediate",
     )
+    service.async_register_platform_entity_service(
+        hass, DOMAIN, "arm_with_exclusions", entity_domain=Platform.ALARM_CONTROL_PANEL,
+        schema={vol.Required("mode"): vol.In(INSERT_MODES), vol.Required("immediate"): bool,
+                vol.Required("confirmation"): str}, func="async_arm_with_exclusions",
+    )
     return True
 
 

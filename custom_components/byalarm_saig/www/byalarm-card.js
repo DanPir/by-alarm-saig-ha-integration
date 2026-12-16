@@ -477,7 +477,7 @@ const alarmActions = {
 
 const partialKeys = ["ParA", "ParB", "ParC", "ParD"];
 
-function askAboutZones(parent, names, partial, it) {
+function askAboutZones(parent, names, partial, it, canExclude) {
   // A modal HTML dialog keeps the WebSocket event loop running while the user reads.
   const prompt = document.createElement("dialog");
   prompt.setAttribute("aria-labelledby", "zone-question");
@@ -496,11 +496,23 @@ function askAboutZones(parent, names, partial, it) {
   proceed.textContent = it ? "Procedi" : "Proceed";
   cancel.onclick = () => prompt.close();
   proceed.onclick = () => prompt.close("proceed");
+  if (canExclude) {
+    prompt.querySelector("p").textContent = it ?
+      "L’esclusione vale per l’intera area. La centrale può escludere anche altre zone aperte al momento dell’inserimento. Verifica poi il badge Zone escluse." :
+      "Exclusion applies to the whole area. The panel may exclude other zones open at arming time. Check the Excluded zones badge afterwards.";
+    proceed.textContent = it ? "Senza esclusioni" : "Arm normally";
+    const exclude = document.createElement("button");
+    exclude.textContent = it ? "Inserisci con esclusioni" : "Arm with exclusions";
+    exclude.style.color = "var(--error-color)";
+    exclude.onclick = () => prompt.close("exclude");
+    prompt.querySelector("footer").appendChild(exclude);
+  }
   parent.appendChild(prompt);
   return new Promise(resolve => {
     prompt.onclose = () => {
       prompt.remove();
-      resolve(parent.open && prompt.returnValue === "proceed");
+      resolve(parent.open && (prompt.returnValue === "exclude" && canExclude ?
+        "exclude" : prompt.returnValue === "proceed"));
     };
     prompt.showModal();
   });
@@ -509,21 +521,28 @@ function askAboutZones(parent, names, partial, it) {
 async function confirmPartialAttempt(getPanel, state, ask) {
   const panel = getPanel();
   if (!panel) return false;
-  const partial = partialKeys.find(key => panel.attributes.partial_mode_mapping?.[key] === state);
+  const partial = state === "armed_away" ? "Tot" :
+    partialKeys.find(key => panel.attributes.partial_mode_mapping?.[key] === state);
   if (!partial || panel.state !== "disarmed") return true;
-  let approved = [];
+  let approved, choice;
   while (true) {
     const current = getPanel();
-    if (current?.state !== "disarmed" || current.attributes.partial_mode_mapping?.[partial] !== state)
+    if (current?.state !== "disarmed" || (partial !== "Tot" && current.attributes.partial_mode_mapping?.[partial] !== state))
       return false;
     const a = current.attributes;
+    const token = a.exclusion_confirmations?.[partial];
+    if (partial === "Tot" && !token && !approved) return true;
     const observed = a.zone_aperte_per_parziale?.[partial];
     const opened = Array.isArray(observed) ? observed : a.zone_aperte;
     if (!Array.isArray(opened) || !opened.length) return true;
     const names = [...opened].sort();
-    if (JSON.stringify(names) === JSON.stringify(approved)) return true;
-    if (!await ask(names, partial)) return false;
-    approved = names;
+    const preview = JSON.stringify([names, token]);
+    if (preview === approved) {
+      return choice === "exclude" ? { mode: partial, confirmation: token } : true;
+    }
+    choice = await ask(names, partial, !!token);
+    if (!choice || (choice === "exclude" && !token)) return false;
+    approved = preview;
   }
 }
 
@@ -622,14 +641,20 @@ function bindImmediate(parent, getHass, id, onActive, compact = false, icons, re
       button.onclick = async () => {
         if (!active || sending || !host.isConnected || !actions.contains(button) ||
             !immediateModes(panel()).includes(mode)) return;
-        if (review && !await review(state)) return;
+        const decision = review ? await review(state) : true;
+        if (!decision) return;
         if (!active || sending || !host.isConnected || !actions.contains(button) ||
             !immediateModes(panel()).includes(mode)) return;
         sending = true;
         error.textContent = "";
         update();
         try {
-          await getHass().callService("byalarm_saig", "arm_immediate", { entity_id: id, mode });
+          if (decision === true) {
+            await getHass().callService("byalarm_saig", "arm_immediate", { entity_id: id, mode });
+          } else {
+            await getHass().callService("byalarm_saig", "arm_with_exclusions",
+              { entity_id: id, immediate: true, ...decision });
+          }
         } catch (err) {
           error.textContent = err.message || (it ? "Comando rifiutato" : "Command rejected");
         } finally {
@@ -776,7 +801,8 @@ function openByAlarmDialog(root, id, openNative) {
   let timer, last, language, sending = false, controlsKey;
   const review = state => confirmPartialAttempt(
     () => dialog.open && byAlarmPanel(root.hass, id), state,
-    (names, partial) => askAboutZones(dialog, names, partial, root.hass.language?.startsWith("it"))
+    (names, partial, canExclude) => askAboutZones(
+      dialog, names, partial, root.hass.language?.startsWith("it"), canExclude)
   );
   const immediate = bindImmediate($("#immediate"), () => sending ? null : root.hass, id, active => {
     $("#controls").style.visibility = active ? "hidden" : "";
@@ -835,7 +861,8 @@ function openByAlarmDialog(root, id, openNative) {
           const current = byAlarmPanel(root.hass, id);
           if (sending || !current || current.state === mode || current.state === "disarming" ||
               !byAlarmModes(current).includes(mode)) return;
-          if (!await review(mode)) return;
+          const decision = await review(mode);
+          if (!decision) return;
           const latest = byAlarmPanel(root.hass, id);
           if (!dialog.open || sending || !latest || !controls.contains(button) || controls.inert ||
               latest.state === mode || latest.state === "disarming" || !byAlarmModes(latest).includes(mode)) return;
@@ -844,7 +871,12 @@ function openByAlarmDialog(root, id, openNative) {
           $("#reset-result").textContent = "";
           render();
           try {
-            await root.hass.callService("alarm_control_panel", service, { entity_id: id });
+            if (decision === true) {
+              await root.hass.callService("alarm_control_panel", service, { entity_id: id });
+            } else {
+              await root.hass.callService("byalarm_saig", "arm_with_exclusions",
+                { entity_id: id, immediate: false, ...decision });
+            }
           } catch (error) {
             $("#error").textContent = error.message || (it ? "Comando rifiutato" : "Command rejected");
           } finally {

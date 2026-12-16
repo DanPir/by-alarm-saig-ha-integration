@@ -65,7 +65,7 @@ ARM_COMMANDS = {
 }
 DISARM_COMMAND = ("SFE_Cmd_Dis", "Dis")
 # By-alarm Plus (Saig2): un solo comando per area, SFE_Cmd_Insert, con valore JSON
-# {"mode": "Tot"/"Dis"/"ParA".., "special", "forced", "inhibitZones"} (special = immediate activation, forced/inhibitZones unverified)
+# {"mode": "Tot"/"Dis"/"ParA".., "special", "forced", "inhibitZones"} (special = immediate activation, inhibitZones = temporary exclusion, forced unverified)
 # (stesso formato dell'app Vimar VIEW). I modi ammessi per il codice utente stanno in SFE_AvailableInsertMode.
 SAIG2_INSERT_COMMAND = "SFE_Cmd_Insert"
 ZONE_ALARM_MEMORY = "Memory"  # valore di SFE_State_AlarmInfo per una zona con allarme in memoria
@@ -147,6 +147,7 @@ class ZoneStatus:
     armed: bool | None = None
     inclusion_enabled: bool | None = None
     exclusion_known: bool = False
+    opening_known: bool = False
 
 
 @dataclass
@@ -1045,7 +1046,8 @@ class ByAlarmClient:
                     idsf=block.get("idsf"),
                     name=block.get("name", ""),
                     zone_id=int(get_elem(elements, "SFE_State_ZoneId") or 0),
-                    opened=get_elem(elements, "SFE_State_Opened") == "True",
+                    opened=parse_gateway_bool(get_elem(elements, "SFE_State_Opened")) is True,
+                    opening_known=parse_gateway_bool(get_elem(elements, "SFE_State_Opened")) is not None,
                     tamper=get_elem(elements, "SFE_State_Tamper") == "True",
                     mask=get_elem(elements, "SFE_State_Mask") == "True",
                     excluded=parse_gateway_bool(get_elem(elements, "SFE_State_Excluded")) is True,
@@ -1104,8 +1106,8 @@ class ByAlarmClient:
         sfetype, value = DISARM_COMMAND
         await self._do_area_action(area_idsf, sfetype, value)
 
-    async def async_insert_saig2(self, area_idsf: int, mode: str, special: bool = False) -> None:
+    async def async_insert_saig2(self, area_idsf: int, mode: str, special: bool = False, *, inhibit: bool = False) -> None:
         """By-alarm Plus: inserisce ("Tot", "ParA".."ParD") o disinserisce ("Dis") un'area."""
-        value = json.dumps({"mode": mode, "special": special, "forced": False, "inhibitZones": False},
+        value = json.dumps({"mode": mode, "special": special, "forced": False, "inhibitZones": inhibit},
                            separators=(",", ":"))
         await self._do_area_action(area_idsf, SAIG2_INSERT_COMMAND, value)

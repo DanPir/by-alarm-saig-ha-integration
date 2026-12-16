@@ -625,6 +625,9 @@ class TestComandoSaig2(unittest.TestCase):
         c._do_area_action = fake
         co = new_coord(status(PLUS), [])
         co.client = c
+        asyncio.run(co.async_arm("ParA", 21001, inhibit=True))
+        self.assertEqual(sent.pop(), (21001, "SFE_Cmd_Insert",
+            '{"mode":"ParA","special":false,"forced":false,"inhibitZones":true}'))
         asyncio.run(co.async_arm("ParA", 21001, special=True))
         self.assertEqual(sent.pop(), (21001, "SFE_Cmd_Insert",
             '{"mode":"ParA","special":true,"forced":false,"inhibitZones":false}'))

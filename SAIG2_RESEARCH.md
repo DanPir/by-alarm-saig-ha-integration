@@ -40,8 +40,8 @@ state changes with no exit buzzer events. Partial A normally has no exit
 delay on this installation. ParB, ParC and ParD have only offline coverage.
 
 The card requires `specialAllowed` for each mode and leaves `forced` and
-`inhibitZones` false. One VIEW request also set `inhibitZones` for ParA.
-Repeat tests did not reproduce it. A link to PIR activity is unconfirmed.
+`inhibitZones` false. The separate open-zone tests below reproduced
+`inhibitZones` with Immediate activation off.
 
 ## M6 - Exclusions and command permissions
 
@@ -51,8 +51,28 @@ before assuming this behavior applies universally.
 
 Treat zone exclusion, forced arming and immediate activation as separate
 features. Discovery of SFE_Cmd_Inclusion alone does not establish write
-permission. The exact VIEW behavior of `forced` and `inhibitZones`
-remains unverified. Never silently retry a rejected command.
+permission. Never silently retry a rejected command.
+
+In the PAR A test with one monitored contact open, VIEW for Android
+advertised `inhibitZonesAllowed` for the personal account. After confirmation,
+VIEW sent one insertion request with `inhibitZones` true and both `forced`
+and `special` false. The panel accepted it and reported the contact excluded.
+Ten zones armed instead of the usual eleven. Disarming cleared the exclusion.
+The capture ended before the contact reported closed.
+
+With only an active PIR outside PAR A, VIEW sent the same flags and the
+panel explicitly excluded that PIR. The same eleven zones armed as in
+the clean PAR A baseline. The PIR returned to idle but remained excluded
+until disarm. The final snapshot of observed states had no open, excluded
+or armed zones. In repeated HA tests, PAR A armed with that PIR active
+without requesting an exclusion. This finding is specific to this setup.
+
+The request contained no list of zones and no separate inclusion command.
+The list displayed before confirmation cannot guarantee which zones the
+panel will exclude if conditions change. After enabling **Exclude zones** on the HA user and reloading,
+`inhibitZonesAllowed` changed from false to true for Tot and ParA.
+`forcedAllowed` stayed true and all 19 inclusion descriptors remained enabled. Do not substitute one permission for the other. The meaning of
+`forced` and the separate manual inclusion command remain unverified.
 
 The read-only `arming_options` diagnostic reports the three advertised
 flags per known mode in `area_modes`. A null flag is missing or unknown.
@@ -65,8 +85,8 @@ Start with a successful refresh while disarmed and permissions unchanged.
 Compare fresh snapshots for the same zone and operating state with
 only the **Exclude zones** permission changed. Separately check whether
 the flag varies with zone state while permissions stay fixed. Keep
-`SFE_State_Excluded` separate from command availability. Until scope and
-semantics are verified, keep exclusions read-only. A future control
+`SFE_State_Excluded` separate from command availability. Keep individual zone commands read-only until their scope and
+semantics are verified. A future control
 should require an explicit true flag for the selected zone and user
 confirmation. Verify the resulting state through push or polling.
 
