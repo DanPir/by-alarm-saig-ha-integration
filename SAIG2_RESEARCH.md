@@ -107,6 +107,13 @@ per command for MemResetAll, MuteAll, Insert and Inclusion. Only known
 protocol literals are retained. Other fields are counted by type.
 Missing tokens do not rule out other accepted values.
 
+The fourth hardware test confirmed the outgoing variant `MemResetAll`
+and gateway rejection with error 11. Memory remained present. All four
+command descriptors exposed only a boolean `enable` and a string `value`
+besides `sfetype`, with no additional fields or enumeration. This describes
+discovery only. A string could also contain serialized JSON, as Insert does.
+The presence of a logical AreaId does not distinguish these formats.
+
 The SystemFunction 1.9.1 changelog (entry 1.4.9) mentions an `enable`
 tag for this command. Earlier diagnostics checked only `enabled` among
 these two spellings. Check `enable_present` alongside `flags.enable` to
