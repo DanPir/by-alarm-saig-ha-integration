@@ -24,6 +24,8 @@ from .const import (
     RECONNECT_CONFIRM_DELAY,
     RECONNECT_CONFIRM_READS,
 )
+from .partial_modes import INSERT_MODES
+from .zone_profiles import ZoneProfiles
 from .push import Changes, merge_changes, parse_changes
 from .ws_observer import WebSocketObserver
 
@@ -36,6 +38,16 @@ def _area_states(status: SystemStatus) -> dict:
 
 class ByAlarmCoordinator(DataUpdateCoordinator[SystemStatus]):
     """Mantiene la connessione al gateway e aggiorna periodicamente lo stato."""
+
+    profiles: ZoneProfiles | None = None
+    _profile_task: asyncio.Task | None = None
+    _mixed_snapshot = False
+
+    async def _refresh_profiles(self):
+        # Push may send one notification per zone.
+        await asyncio.sleep(1)
+        if self.client.connected and any(a.insert in INSERT_MODES and not a.exit_time for a in self.data.areas):
+            await self.async_request_refresh()
 
     def __init__(
         self, hass: HomeAssistant, entry: ConfigEntry, client: ByAlarmClient,
@@ -81,6 +93,9 @@ class ByAlarmCoordinator(DataUpdateCoordinator[SystemStatus]):
 
     async def async_stop_gateway(self) -> None:
         self.client.on_disconnect = None
+        if self._profile_task and not self._profile_task.done():
+            self._profile_task.cancel()
+            await asyncio.gather(self._profile_task, return_exceptions=True)
         if self._recovery_task and not self._recovery_task.done():
             self._recovery_task.cancel()
             await asyncio.gather(self._recovery_task, return_exceptions=True)
@@ -144,6 +159,14 @@ class ByAlarmCoordinator(DataUpdateCoordinator[SystemStatus]):
                     self._confirm_targets.pop(area.idsf, None)
                     counts["confirmations"] += 1
                     confirmed = True
+        if self.profiles:
+            for old, area in zip(self.data.areas, updated.areas):
+                if area.insert in INSERT_MODES and (old.insert != area.insert or old.exit_time != area.exit_time):
+                    self.profiles.invalidate(area)
+                    if not area.exit_time and (not self._profile_task or self._profile_task.done()):
+                        self._profile_task = self.config_entry.async_create_background_task(
+                            self.hass, self._refresh_profiles(), name="byalarm_zone_profiles"
+                        )
         changed = updated is not self.data
         counts["applied" if changed else "duplicates"] += 1
         if changed or confirmed:
@@ -159,6 +182,7 @@ class ByAlarmCoordinator(DataUpdateCoordinator[SystemStatus]):
 
     async def _read_snapshot(self) -> SystemStatus:
         """Overlay only fields received during this read, including registration."""
+        self._mixed_snapshot = False
         if not self.ws_observer.live_enabled:
             return await self.client.async_get_status()
         self._capture = {}
@@ -169,6 +193,9 @@ class ByAlarmCoordinator(DataUpdateCoordinator[SystemStatus]):
                 # Registration may have fallen back while the reader buffered events.
                 accepted = {key: value for key, value in self._capture.items()
                             if key[1] in self.client.subscription_targets.get(key[0], ())}
+                self._mixed_snapshot = any(field in ("SFE_State_Insert", "SFE_State_ExitTimeBuzzer",
+                                                     "SFE_State_Armed", "SFE_State_Excluded")
+                                           for _, field in accepted)
                 if accepted:
                     self.ws_observer.live_counts["snapshot_merges"] += 1
                     return merge_changes(status, accepted)
@@ -190,6 +217,8 @@ class ByAlarmCoordinator(DataUpdateCoordinator[SystemStatus]):
             self.ws_observer.live_enabled = self.client.push_enabled and status.saig2
             self._published_session = session
             self.ws_observer.snapshot_received()
+            if self.profiles:
+                self.profiles.observe(status, mixed=self._mixed_snapshot)
             return status
         except ByAlarmAuthError as err:
             # il gateway rifiuta le credenziali salvate (es. password del

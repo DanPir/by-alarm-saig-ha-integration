@@ -130,6 +130,7 @@ class AreaStatus:
     raw_insert_state: str | None = None
     raw_area_status: str | None = None
     logical_area_id: int | None = None
+    exit_known: bool = False
 
 
 @dataclass
@@ -144,6 +145,8 @@ class ZoneStatus:
     timed: bool
     alarm_info: str
     armed: bool | None = None
+    inclusion_enabled: bool | None = None
+    exclusion_known: bool = False
 
 
 @dataclass
@@ -1019,13 +1022,15 @@ class ByAlarmClient:
                     zone_ids=zone_ids,
                     alarm=sstype == "SS_Area_Saig2" and _saig2_area_alarm(area_states, zone_alarms, insert),
                     insert_modes=insert_modes,
-                    exit_time=sstype == "SS_Area_Saig2" and get_elem(elements, "SFE_State_ExitTimeBuzzer") == "True",
+                    exit_time=sstype == "SS_Area_Saig2" and parse_gateway_bool(get_elem(elements, "SFE_State_ExitTimeBuzzer")) is True,
+                    exit_known=parse_gateway_bool(get_elem(elements, "SFE_State_ExitTimeBuzzer")) is not None,
                     area_states=area_states,
                 ))
 
             elif sstype == "SS_Zone":
                 commands = [e for e in elements or ()
                             if isinstance(e, dict) and e.get("sfetype") == "SFE_Cmd_Inclusion"]
+                enabled = None
                 if not commands:
                     flag = "no_command"
                 elif len(commands) != 1:
@@ -1043,9 +1048,11 @@ class ByAlarmClient:
                     opened=get_elem(elements, "SFE_State_Opened") == "True",
                     tamper=get_elem(elements, "SFE_State_Tamper") == "True",
                     mask=get_elem(elements, "SFE_State_Mask") == "True",
-                    excluded=get_elem(elements, "SFE_State_Excluded") == "True",
+                    excluded=parse_gateway_bool(get_elem(elements, "SFE_State_Excluded")) is True,
+                    exclusion_known=parse_gateway_bool(get_elem(elements, "SFE_State_Excluded")) is not None,
                     timed=get_elem(elements, "SFE_State_Timed") == "True",
                     alarm_info=get_elem(elements, "SFE_State_AlarmInfo") or "",
+                    inclusion_enabled=enabled,
                     armed=parse_gateway_bool(get_elem(elements, "SFE_State_Armed")),
                 ))
 

@@ -433,3 +433,26 @@ test("tile, immediate actions and toggle share one HA card in both states", asyn
     delete context.window.loadCardHelpers;
   }
 });
+
+test("partial confirmation skips unrelated activity and respects remapped modes", () => {
+  const panel = { state: "disarmed", attributes: {
+    partial_mode_mapping: { ParA: "armed_home", ParB: "armed_night" },
+    zone_aperte: ["PIR"], zone_aperte_per_parziale: { ParB: [] },
+  }};
+  const prompts = [];
+  context.window.confirm = text => { prompts.push(text); return false; };
+  try {
+    assert.equal(context.confirmPartialAttempt(panel, "armed_night", true), true);
+    assert.equal(prompts.length, 0);
+    panel.attributes.zone_aperte.push("Window");
+    panel.attributes.zone_aperte_per_parziale.ParB = ["Window"];
+    assert.equal(context.confirmPartialAttempt(panel, "armed_night", true), false);
+    assert.match(prompts[0], /Window/);
+    assert.doesNotMatch(prompts[0], /PIR/);
+    assert.equal(context.confirmPartialAttempt(panel, "armed_home", false), false);
+    assert.match(prompts[1], /PIR\nWindow/);
+    assert.equal(context.confirmPartialAttempt(panel, "disarmed", false), true);
+    assert.equal(context.confirmPartialAttempt(panel, "armed_away", false), true);
+    assert.equal(prompts.length, 2);
+  } finally { delete context.window.confirm; }
+});

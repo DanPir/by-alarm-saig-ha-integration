@@ -477,6 +477,19 @@ const alarmActions = {
 
 const partialKeys = ["ParA", "ParB", "ParC", "ParD"];
 
+function confirmPartialAttempt(panel, state, italian) {
+  const a = panel.attributes;
+  const partial = partialKeys.find(key => a.partial_mode_mapping?.[key] === state);
+  if (!partial || panel.state !== "disarmed") return true;
+  const observed = a.zone_aperte_per_parziale?.[partial];
+  const opened = Array.isArray(observed) ? observed : a.zone_aperte;
+  if (!Array.isArray(opened) || !opened.length) return true;
+  const title = italian ? "Zone aperte" : "Open zones";
+  const question = italian ? "Provare l’inserimento senza escludere zone?" :
+    "Try arming without excluding zones?";
+  return window.confirm(`${title} (${partial})\n\n${opened.join("\n")}\n\n${question}`);
+}
+
 function immediateModes(panel) {
   if (panel?.state !== "disarmed") return [];
   const allowed = panel.attributes.immediate_insert_modes;
@@ -572,6 +585,7 @@ function bindImmediate(parent, getHass, id, onActive, compact = false, icons) {
       button.onclick = async () => {
         if (!active || sending || !host.isConnected || !actions.contains(button) ||
             !immediateModes(panel()).includes(mode)) return;
+        if (!compact && !confirmPartialAttempt(panel(), state, it)) return;
         sending = true;
         error.textContent = "";
         update();
@@ -778,6 +792,7 @@ function openByAlarmDialog(root, id, openNative) {
           const current = byAlarmPanel(root.hass, id);
           if (sending || !current || current.state === mode || current.state === "disarming" ||
               !byAlarmModes(current).includes(mode)) return;
+          if (!confirmPartialAttempt(current, mode, it)) return;
           sending = true;
           $("#error").textContent = "";
           $("#reset-result").textContent = "";

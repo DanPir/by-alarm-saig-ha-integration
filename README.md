@@ -555,6 +555,29 @@ command availability and value shapes. It omits credentials, identifiers,
 names, timestamps and raw values. The sequence can still reveal actions
 and capabilities. Never share raw captures or the proxy CA private key.
 
+For exclusion research, optionally add `--zone-events` to correlate opening,
+arming and exclusion states with inclusion requests using labels local to
+one export. Add `--insert-flags` to include known modes and insertion flags.
+These options reveal activity patterns. Review the report before sharing.
+The SAIG2 zone attribute `comando_inclusione_abilitato` reports the explicit
+discovery flag when known. It does not establish permission to change a zone.
+
+### Observed zones per arming mode
+
+SAIG2 stores observed zone IDs locally per area and insertion mode. Each
+complete armed snapshot after the exit phase replaces that mode's previous
+membership. Live push requests a fresh snapshot after arming or exit completion.
+Polling alone can miss short arm/disarm cycles. A change to partial membership
+may remain invisible until the next successful activation.
+
+In the extended dialog, standard and immediate partial arming check only
+open zones observed in that partial. An empty list skips the prompt. An
+unknown profile falls back to all open zones. Confirmation sends one normal
+request for the selected mode without forcing or inhibiting zones. A rejection
+with no matching activity still reports the gateway error. The compact card,
+general badges and standard HA service calls remain unchanged. The panel
+attribute `zone_aperte_per_parziale` lists open candidates by learned partial.
+
 ### Credential storage
 
 Credentials (including PIN and device password) are stored in the Home

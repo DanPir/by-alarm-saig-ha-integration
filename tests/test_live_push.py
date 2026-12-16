@@ -291,6 +291,26 @@ class LiveTests(unittest.IsolatedAsyncioTestCase):
         self.co.async_update_listeners.assert_not_called()
         self.assertFalse(self.co.data.zones[0].opened)
 
+    async def test_external_rearm_refreshes_profile_after_exit(self):
+        from test_zone_profiles import sample
+        co = self.co
+        co.hass = object()
+        co.config_entry = SimpleNamespace(
+            async_create_background_task=lambda hass, coro, name: asyncio.create_task(coro))
+        co.profiles = coord_mod.ZoneProfiles(Mock(), None)
+        co.profiles.observe(sample())
+        co.data = sample("Dis")
+        self.client.async_get_status = AsyncMock(return_value=sample("ParA", (False, True)))
+        co.async_request_refresh = AsyncMock(side_effect=co._async_update_data)
+        self.client.on_event(event(10, Insert="ParA", ExitTimeBuzzer="True"))
+        self.assertNotIn("ParA", co.profiles.data["10"]["modes"])
+        self.assertIsNone(co._profile_task)
+        with patch.object(asyncio, "sleep", new_callable=AsyncMock):
+            self.client.on_event(event(10, ExitTimeBuzzer="False"))
+            await co._profile_task
+        co.async_request_refresh.assert_awaited_once()
+        self.assertEqual(co.profiles.data["10"]["modes"]["ParA"], [6])
+
     async def test_early_confirmation(self):
         self.client.async_insert_saig2 = AsyncMock(side_effect=lambda *_: self.client.on_event(event(10, Insert="ParA")))
         self.co._start_confirm = Mock()

@@ -219,6 +219,8 @@ class ByAlarmZoneOpenedSensor(CoordinatorEntity[ByAlarmCoordinator], BinarySenso
         }
         if self.coordinator.data.saig2 and zone.armed is not None:
             attributes["inserita"] = zone.armed
+        if self.coordinator.data.saig2 and zone.inclusion_enabled is not None:
+            attributes["comando_inclusione_abilitato"] = zone.inclusion_enabled
         return attributes
 
 

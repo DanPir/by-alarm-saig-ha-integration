@@ -53,7 +53,21 @@ def insert_options(value):
     return options
 
 
-def summarize(frame, insert_flags=False):
+def zone_event(entry, block, aliases):
+    """Assign capture-local labels without exporting gateway IDs or free text."""
+    target = entry.get("idsf", block.get("idsf"))
+    event = {}
+    if type(target) is int and target > 0:
+        event["zone"] = aliases.setdefault(target, f"Z{len(aliases) + 1}")
+    raw = entry.get("value")
+    if type(raw) is bool:
+        event["flag"] = raw
+    elif isinstance(raw, str) and raw.lower() in ("true", "false"):
+        event["flag"] = raw.lower() == "true"
+    return event
+
+
+def summarize(frame, insert_flags=False, aliases=None):
     if not isinstance(frame, dict) or "function" not in frame:
         return None
     fn = known(frame["function"], FUNCTIONS)
@@ -64,6 +78,7 @@ def summarize(frame, insert_flags=False):
     if fn not in ("doaction", "changestatus", "sfdiscovery"):
         return result
     elements = []
+    events = []
     for key in ("args", "result"):
         blocks = frame.get(key)
         if not isinstance(blocks, list):
@@ -79,6 +94,14 @@ def summarize(frame, insert_flags=False):
                     continue
                 name = known(entry["sfetype"], COMMANDS | STATES)
                 item = {"sfetype": name}
+                if aliases is not None and (
+                    (fn == "doaction" and key == "args" and result["type"] == "request"
+                     and name == "SFE_Cmd_Inclusion")
+                    or (name in ("SFE_State_Opened", "SFE_State_Excluded", "SFE_State_Armed")
+                        and ((fn == "changestatus" and key == "args")
+                             or (fn == "sfdiscovery" and key == "result" and block.get("sstype") == "SS_Zone")))
+                ):
+                    events.append({"sfetype": name, **zone_event(entry, block, aliases)})
                 if (insert_flags and fn == "doaction" and result["type"] == "request"
                         and key == "args" and name == "SFE_Cmd_Insert"):
                     item["insert_options"] = insert_options(entry.get("value"))
@@ -88,12 +111,14 @@ def summarize(frame, insert_flags=False):
                     item["enable"] = entry["enable"]
                 if item not in elements:
                     elements.append(item)
+    if events:
+        result["zone_events"] = events
     if elements:
         result["elements"] = elements
     return result
 
 
-def sanitize(text, insert_flags=False):
+def sanitize(text, insert_flags=False, zone_events=False):
     """Accept JSON, arrays of frames or one JSON frame per line in a text export."""
     text = text.lstrip("\ufeff")
     frames = []
@@ -110,8 +135,9 @@ def sanitize(text, insert_flags=False):
                 records.append(json.loads(line))
             except (ValueError, RecursionError):
                 skipped += 1
+    aliases = {} if zone_events else None
     for record in records:
-        item = summarize(record, insert_flags)
+        item = summarize(record, insert_flags, aliases)
         if item is None:
             skipped += 1
         else:
@@ -121,6 +147,8 @@ def sanitize(text, insert_flags=False):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--zone-events", action="store_true",
+                        help="Include pseudonymous zone events and boolean inclusion requests")
     parser.add_argument("--insert-flags", action="store_true",
                         help="Include known insertion modes and boolean flags in command requests")
     parser.add_argument("source", type=Path, help="JSON, JSONL or UTF-8 text export")
@@ -130,7 +158,7 @@ def main():
     try:
         raw = args.source.read_bytes()
         encoding = "utf-16" if raw.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig"
-        report = sanitize(raw.decode(encoding), args.insert_flags)
+        report = sanitize(raw.decode(encoding), args.insert_flags, args.zone_events)
         if not report["frames"]:
             parser.error("No JSON frames found. Export the WebSocket messages as text.")
         with dest.open("x", encoding="utf-8") as output:

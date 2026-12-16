@@ -172,6 +172,21 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     try:
         coordinator = ByAlarmCoordinator(hass, entry, client, data[CONF_AREA_IDSF], observer)
         await coordinator.async_config_entry_first_refresh()
+        if coordinator.saig2:
+            from homeassistant.helpers.storage import Store
+            from .zone_profiles import ZoneProfiles
+
+            initial = coordinator.data
+            store = Store(hass, 1, f"{DOMAIN}.profiles.{entry.entry_id}")
+            try:
+                saved = await store.async_load()
+            except Exception:
+                _LOGGER.warning("Unable to load zone profiles, learning from new snapshots")
+                saved = None
+            coordinator.profiles = ZoneProfiles(store, saved)
+            coordinator.profiles.observe(
+                coordinator.data, mixed=coordinator._mixed_snapshot or coordinator.data is not initial
+            )
 
         hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
 
@@ -185,6 +200,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         raise
 
     return True
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Remove local observations when the user deletes the integration."""
+    from homeassistant.helpers.storage import Store
+
+    await Store(hass, 1, f"{DOMAIN}.profiles.{entry.entry_id}").async_remove()
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
