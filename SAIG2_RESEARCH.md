@@ -73,8 +73,14 @@ The observed SAIG2 discovery advertised `SFE_Cmd_MemResetAll` on
 `SS_SaiPlant_All_Saig2`. Its discovery value was empty before and after
 a manual reset. The earlier diagnostics omitted `enable`. Neither the
 empty value nor the absence of a reported flag establishes the request
-payload, affected areas or authorization. The experimental dialog now tests a single empty-string request using the
-discovered global target. Hardware validation is pending.
+payload, affected areas or authorization.
+
+The first HA request with an empty string returned error 11
+(`IP_CONNECTOR_ERR_ELEMENT_VALUE`). The subsequent diagnostics still
+showed area and zone memory, with `enable` true in four full reads.
+The second experiment changes only the value to the string `"True"`,
+using a boolean encoding seen in gateway states. This is a hypothesis,
+not a documented command value. No fallback write is sent.
 
 The SystemFunction 1.9.1 changelog (entry 1.4.9) mentions an `enable`
 tag for this command. Earlier diagnostics checked only `enabled` among

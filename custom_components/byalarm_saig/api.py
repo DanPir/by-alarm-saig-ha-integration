@@ -80,6 +80,7 @@ ERROR_MESSAGES = {
     6: "Tipo di richiesta non valido",
     7: "Argomenti della richiesta malformati",
     10: "Dati non validi per il comando richiesto",
+    11: "Valore dell'elemento non valido",
     16: "Errore di sessione",
     21: "Password del dispositivo non valida",
     23: "Blocco di sistema: il pannello rifiuta il comando in queste condizioni "
@@ -1057,11 +1058,11 @@ class ByAlarmClient:
         )
 
     async def async_reset_alarm_memory(self, target: int) -> None:
-        # Experimental empty value. Use the already verified session only.
+        # Empty discovery value rejected (11). Test the gateway's string boolean once.
         if not self.connected:
             raise ByAlarmConnectionError("Gateway disconnected")
         reply = await self._send_and_wait(
-            "doaction", args=[{"idsf": target, "sfetype": "SFE_Cmd_MemResetAll", "value": ""}],
+            "doaction", args=[{"idsf": target, "sfetype": "SFE_Cmd_MemResetAll", "value": "True"}],
             params=[{"accesscode": self._sai_accesscode()}],
         )
         if reply.get("type") != "response" or reply.get("function") != "doaction":

@@ -1,5 +1,8 @@
 {
   "exceptions": {
+    "reset_invalid_value": {
+      "message": "The gateway rejected the reset command value (error 11)."
+    },
     "reset_unavailable": {
       "message": "Reset unavailable. Check status and permissions."
     },

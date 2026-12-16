@@ -418,8 +418,8 @@ controls, alarm memory, open zones and excluded zones. The lists are read-only.
 **Experimental global reset (SAIG2)**. The extended dialog asks for confirmation
 before calling `byalarm_saig.reset_alarm_memory`. A direct action call skips the
 dialog. The gateway must advertise the command as enabled and report a single
-visible, disarmed area with memory. Other areas may still be affected. The empty
-command value and actual scope are unverified. Only visible memory is checked
+visible, disarmed area with memory. Other areas may still be affected. The
+string value `"True"` and actual scope are unverified. Only visible memory is checked
 afterwards. Check VIEW if the result is uncertain. No write is retried.
 
 An excluded zone may also be open. Choose **Open native panel** for the

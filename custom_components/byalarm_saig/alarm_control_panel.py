@@ -324,6 +324,8 @@ class ByAlarmPanel(CoordinatorEntity[ByAlarmCoordinator], AlarmControlPanelEntit
             try:
                 await coord.client.async_reset_alarm_memory(target)
             except ByAlarmError as err:
+                if err.code == 11:
+                    raise HomeAssistantError(translation_domain=DOMAIN, translation_key="reset_invalid_value") from err
                 raise HomeAssistantError(translation_domain=DOMAIN, translation_key="reset_rejected",
                                          translation_placeholders={"code": str(err.code)}) from err
             except ByAlarmConnectionError:

@@ -119,8 +119,17 @@ class ObservationTests(unittest.IsolatedAsyncioTestCase):
         self.observer.snapshot_received(status(blocks))
         self.assertEqual(self.observer.reset_samples(), {"memory_present": {"unknown": 1}})
 
+    async def test_reset_request_uses_string_boolean_once(self):
+        self.client.connected = True
+        self.client._sai_accesscode = Mock(return_value="mock")
+        self.client._send_and_wait = AsyncMock(return_value={"type": "response", "function": "doaction"})
+        await self.client.async_reset_alarm_memory(42)
+        self.client._send_and_wait.assert_awaited_once_with(
+            "doaction", args=[{"idsf": 42, "sfetype": "SFE_Cmd_MemResetAll", "value": "True"}],
+            params=[{"accesscode": "mock"}])
+
     async def test_hypothetical_memory_reset_response_is_not_a_state_change(self):
-        # Offline transport hypothesis only. Discovery's empty value is unverified.
+        # Offline transport only. Hardware acceptance of the string is unverified.
         writer = Mock(drain=AsyncMock())
         for msgid, error in enumerate((0, 1), start=1):
             self.client._writer = writer

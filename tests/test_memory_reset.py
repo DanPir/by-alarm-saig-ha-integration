@@ -47,6 +47,13 @@ class ResetTests(unittest.TestCase):
                 asyncio.run(self.panel.async_reset_alarm_memory())
         self.send.assert_not_awaited()
 
+    def test_invalid_value_is_not_retried(self):
+        self.send.side_effect = api.ByAlarmError(11, "doaction")
+        with self.assertRaises(HomeAssistantError) as err:
+            asyncio.run(self.panel.async_reset_alarm_memory())
+        self.assertEqual(err.exception.translation_key, "reset_invalid_value")
+        self.send.assert_awaited_once_with(42)
+
     def test_rejected(self):
         self.send.side_effect = api.ByAlarmError(23, "doaction")
         with self.assertRaises(HomeAssistantError) as err:

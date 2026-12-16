@@ -1,5 +1,8 @@
 {
   "exceptions": {
+    "reset_invalid_value": {
+      "message": "Il gateway ha rifiutato il valore del comando di azzeramento (errore 11)."
+    },
     "reset_unavailable": {
       "message": "Azzeramento non disponibile. Controlla stato e permessi."
     },
