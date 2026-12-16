@@ -71,7 +71,7 @@ class ByAlarmCard extends HTMLElement {
       this._immediate = bindImmediate(surface, () => this._hass, this._config.entity, active => {
         this._innerCard.setConfig({ ...tile, features: active ? [] : tile.features });
         this._schedulePatch();
-      }, true);
+      }, true, this._config.icons);
       this._immediate.update();
       this.style.display = "block";
       this._indicators = document.createElement("div");
@@ -482,13 +482,13 @@ function immediateModes(panel) {
   const allowed = panel.attributes.immediate_insert_modes;
   if (!Array.isArray(allowed)) return [];
   const modes = byAlarmModes(panel);
-  return ["Tot", ...partialKeys].filter(key => allowed.includes(key) &&
+  return [...partialKeys, "Tot"].filter(key => allowed.includes(key) &&
     panel.attributes.available_insert_modes?.includes(key) &&
     modes.includes(key === "Tot" ? "armed_away" : panel.attributes.partial_mode_mapping?.[key]));
 }
 
 // Each surface owns its selection. Never change the native tile's service calls.
-function bindImmediate(parent, getHass, id, onActive, compact = false) {
+function bindImmediate(parent, getHass, id, onActive, compact = false, icons) {
   const host = document.createElement("div");
   host.style.flex = "none";
   parent.appendChild(host);
@@ -512,7 +512,10 @@ function bindImmediate(parent, getHass, id, onActive, compact = false) {
       label.compact + [role=alert]:not(:empty) { padding-bottom:8px }
       section:has(+ label.compact) { padding:2px 12px 10px }
       button { flex:1 1 92px; overflow-wrap:anywhere; background:var(--primary-color); color:var(--text-primary-color,white);
-        font:inherit; border:0; border-radius:12px; padding:8px; cursor:pointer }
+        font:inherit; border:0; border-radius:12px; padding:8px; cursor:pointer;
+        display:flex; align-items:center; justify-content:center; gap:4px;
+        flex-direction:${compact ? "row" : "column"} }
+      ha-icon { color:inherit; flex:none; --mdc-icon-size:${compact ? "20px" : "24px"} }
       input { appearance:none; margin:0; width:36px; height:20px; border-radius:12px;
         background:var(--secondary-text-color); cursor:pointer; flex:none }
       input:checked { background:var(--primary-color) }
@@ -559,7 +562,13 @@ function bindImmediate(parent, getHass, id, onActive, compact = false) {
       const button = document.createElement("button");
       button.type = "button";
       button.disabled = sending;
-      button.textContent = alarmActions[state][it ? 3 : 2] + (it ? " subito" : " now");
+      const icon = document.createElement("ha-icon");
+      icon.icon = icons?.[state] ?? alarmActions[state][1];
+      icon.ariaHidden = "true";
+      const text = document.createElement("span");
+      text.textContent = alarmActions[state][it ? 3 : 2] + (it ? " subito" : " now");
+      button.appendChild(icon);
+      button.appendChild(text);
       button.onclick = async () => {
         if (!active || sending || !host.isConnected || !actions.contains(button) ||
             !immediateModes(panel()).includes(mode)) return;

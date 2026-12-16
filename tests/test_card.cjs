@@ -346,7 +346,9 @@ test("immediate toggle sends only on click and resets on success or rejection", 
     contains(b) { return buttons.includes(b); }
   }};
   const host = { style: {}, isConnected: true, attachShadow: () => ({ querySelector: k => nodes[k] }) };
-  context.document.createElement = tag => tag === "div" ? host : {};
+  context.document.createElement = tag => tag === "div" ? host : {
+    tag, children: [], appendChild(child) { this.children.push(child); }
+  };
   const calls = [];
   const hass = { states: { panel: { state: "disarmed", attributes: {
     available_insert_modes: ["Tot", "ParA", "ParB", "ParC", "ParD"],
@@ -358,13 +360,16 @@ test("immediate toggle sends only on click and resets on success or rejection", 
     const widget = context.bindImmediate({ appendChild() {} }, () => hass, "panel", () => {});
     widget.update();
     assert.equal(buttons.length, 0);
-    const labels = ["Away", "Home", "Night", "Custom bypass", "Vacation"];
-    for (const [i, mode] of ["Tot", "ParA", "ParB", "ParC", "ParD"].entries()) {
+    const labels = ["Home", "Night", "Custom bypass", "Vacation", "Away"];
+    const icons = ["home", "weather-night", "shield-half-full", "airplane", "lock"];
+    for (const [i, mode] of ["ParA", "ParB", "ParC", "ParD", "Tot"].entries()) {
       nodes.input.checked = true;
       nodes.input.onchange();
       assert.equal(calls.length, i);
       const stale = buttons[i];
-      assert.equal(stale.textContent, labels[i] + " now");
+      assert.equal(stale.children[0].tag, "ha-icon");
+      assert.equal(stale.children[0].icon, "mdi:" + icons[i]);
+      assert.equal(stale.children[1].textContent, labels[i] + " now");
       await stale.onclick();
       await stale.onclick();
       assert.equal(nodes.input.checked, false);
@@ -394,7 +399,7 @@ test("tile, immediate actions and toggle share one HA card in both states", asyn
   try {
     const card = Object.assign(new Card(), element("wrapper"));
     card._schedulePatch = card._updateBadges = () => {};
-    card._config = { entity: "panel" };
+    card._config = { entity: "panel", icons: { armed_away: "mdi:lock-outline" } };
     card._hass = { states: { panel: { state: "disarmed", attributes: {
       available_insert_modes: ["Tot"], immediate_insert_modes: ["Tot"] } } } };
     await card._buildCard();
@@ -420,6 +425,7 @@ test("tile, immediate actions and toggle share one HA card in both states", asyn
       assert.equal(surface.children[1], controls);
       assert.equal(controls.hidden, false);
       assert.equal(nodes.section.buttons.length, Number(checked));
+      if (checked) assert.equal(nodes.section.buttons[0].children[0].icon, "mdi:lock-outline");
     }
   } finally {
     context.document.createElement = create;

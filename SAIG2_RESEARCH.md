@@ -31,6 +31,18 @@ Follow the panel's exit phase even when the estimate disagrees. Clear
 estimates on disarm or session loss. If the start was missed, display
 the phase without inventing a remaining time. Keep polling unchanged.
 
+## Immediate activation (2026-12-16)
+
+VIEW captures confirmed that `special` tracks Immediate activation for
+`Tot` and `ParA`. The user confirmed that full arming from Home Assistant
+skipped the configured 120-second exit delay. Live push confirmed four
+state changes with no exit buzzer events. Partial A normally has no exit
+delay on this installation. ParB, ParC and ParD have only offline coverage.
+
+The card requires `specialAllowed` for each mode and leaves `forced` and
+`inhibitZones` false. One VIEW request also set `inhibitZones` for ParA.
+Repeat tests did not reproduce it. A link to PIR activity is unconfirmed.
+
 ## M6 - Exclusions and command permissions
 
 Push and polling both reported SFE_State_Excluded. Temporary exclusions
@@ -39,7 +51,7 @@ before assuming this behavior applies universally.
 
 Treat zone exclusion, forced arming and immediate activation as separate
 features. Discovery of SFE_Cmd_Inclusion alone does not establish write
-permission. The mapping between View options and the protocol flags
+permission. The exact VIEW behavior of `forced` and `inhibitZones`
 remains unverified. Never silently retry a rejected command.
 
 The read-only `arming_options` diagnostic reports the three advertised
