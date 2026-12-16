@@ -20,6 +20,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from .api import AREA_STATE_MEMORY, ZONE_ALARM_MEMORY, AreaStatus, ByAlarmConnectionError, ByAlarmError
 from .const import CONF_DUID, CONF_EXIT_SECONDS, CONF_EXTENDED_DIALOG, CONFIRM_TIMEOUT, DOMAIN
 from .coordinator import ByAlarmCoordinator
+from .memory_reset import has_reset_status, reset_blocker
 from .partial_modes import CONF_PARTIAL_MODES, DEFAULT_MODES
 
 _PARTIAL_FEATURES = {
@@ -300,33 +301,10 @@ class ByAlarmPanel(CoordinatorEntity[ByAlarmCoordinator], AlarmControlPanelEntit
             translation_placeholders={"zones": ", ".join(names)} if names else {},
         )
 
-    @staticmethod
-    def _has_reset_status(area: AreaStatus) -> bool:
-        raw = area.raw_area_status
-        return isinstance(raw, str) and raw.strip().startswith("[") and raw.strip().endswith("]")
-
     def _reset_blocker(self) -> str | None:
-        status = self.coordinator.data
-        if not self.coordinator.last_update_success or not status or not status.saig2:
-            return "status"
-        if self._multi or len(status.areas) != 1:
-            return "area_count"
-        if not status.area_alarm_memory:
-            return "no_memory"
-        area = status.areas[0]
-        if area.idsf != self._area_idsf or not self._has_reset_status(area) or not area.raw_insert_state:
-            return "status"
-        if self._pending or area.exit_time or area.raw_insert_state != "Dis":
-            return "not_disarmed"
-        if area.alarm or any(z.alarm_info == "Alarm" for z in status.zones):
-            return "active_alarm"
-        if area.logical_area_id is None:
-            return "status"
-        if status.memory_reset_all_enabled is False:
-            return "disabled"
-        if status.memory_reset_all_enabled is not True or status.memory_reset_target is None:
-            return "unknown_command"
-        return None
+        return reset_blocker(
+            self.coordinator, self._area_idsf, multi=self._multi, pending=bool(self._pending)
+        )
 
     def _reset_target(self) -> tuple[int, int] | None:
         if self._reset_blocker() is not None:
@@ -362,7 +340,7 @@ class ByAlarmPanel(CoordinatorEntity[ByAlarmCoordinator], AlarmControlPanelEntit
                 await coord.async_refresh()
                 data = coord.data
                 if (coord.last_update_success and data and data.saig2 and len(data.areas) == 1
-                        and data.areas[0].idsf == self._area_idsf and self._has_reset_status(data.areas[0])
+                        and data.areas[0].idsf == self._area_idsf and has_reset_status(data.areas[0])
                         and data.areas[0].raw_insert_state == "Dis" and not data.areas[0].exit_time
                         and data.memory_reset_target == target[0]
                         and data.areas[0].logical_area_id == target[1]

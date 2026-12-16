@@ -93,6 +93,11 @@
     }
   },
   "entity": {
+    "button": {
+      "reset_alarm_memory": {
+        "name": "Reset alarm memory"
+      }
+    },
     "alarm_control_panel": {
       "vimar_alarm": {
         "state": {

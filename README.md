@@ -415,7 +415,10 @@ or dashboard YAML is required. Reload the dashboard after updating the card.
 The dialog shows the estimated exit countdown when available, area-specific alarm
 controls, alarm memory, open zones and excluded zones. The lists are read-only.
 
-**Reset alarm memory (SAIG2)**. Tapping the button immediately calls
+**Reset alarm memory (SAIG2)**. A native **Reset alarm memory** button appears
+under **Device → Controls** for a single visible area, even with the extended
+dialog disabled. It is unavailable when there is no memory to clear or the
+gateway blocks the operation. Both the native button and the dialog call
 `byalarm_saig.reset_alarm_memory` without a confirmation prompt. The gateway
 must report a single visible, disarmed area with memory and enable the command.
 The request uses the logical area ID. The integration checks visible memory

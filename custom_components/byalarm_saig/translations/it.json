@@ -93,6 +93,11 @@
     }
   },
   "entity": {
+    "button": {
+      "reset_alarm_memory": {
+        "name": "Azzera memoria allarme"
+      }
+    },
     "alarm_control_panel": {
       "vimar_alarm": {
         "state": {

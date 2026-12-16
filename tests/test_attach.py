@@ -275,7 +275,7 @@ def load_init_module():
             CONF_HOST="host", CONF_PIN="pin", CONF_USERNAME="username",
             EVENT_HOMEASSISTANT_STARTED="homeassistant_started",
             Platform=SimpleNamespace(ALARM_CONTROL_PANEL="alarm_control_panel", BINARY_SENSOR="binary_sensor",
-                               SENSOR="sensor"),
+                               BUTTON="button", SENSOR="sensor"),
         ),
         "homeassistant.loader": SimpleNamespace(async_get_integration=AsyncMock()),
         "homeassistant.helpers": SimpleNamespace(service=Mock()),
