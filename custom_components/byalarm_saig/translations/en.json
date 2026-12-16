@@ -21,7 +21,7 @@
           "ParC": "Partial C",
           "ParD": "Partial D",
           "exit_delay_seconds": "Estimated exit delay in seconds (0 disables countdown)",
-          "extended_dialog": "Use the extended By-alarm dialog instead of More info (experimental)",
+          "extended_dialog": "Use the extended By-alarm dialog, shield colors and badges",
           "live_push": "Enable real-time updates (By-alarm Plus / SAIG2 only)"
         }
       }

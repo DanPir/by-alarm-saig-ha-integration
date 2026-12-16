@@ -200,7 +200,9 @@ If any zone is open or tampered, all arm buttons (except
 Disarm) turn to the theme's warning color and their tooltip gets the list
 of affected zones appended — buttons are never disabled, since the
 protocol doesn't expose which arm mode(s) a given zone would actually
-block. The compact card shows non-empty counts on the right for alarm
+block.
+
+With the extended dialog enabled on SAIG2, the compact card shows non-empty counts on the right for alarm
 or memory zones (red), open zones (blue) and excluded zones (purple).
 Hover over a badge to see the zone names. An area alarm or memory
 without a zone count shows `!`. The optional
@@ -397,10 +399,12 @@ the estimate disappears, even if the panel still reports `arming`. Always
 use the panel state to confirm arming. Instant partials show no countdown.
 No extra polling or per-second Home Assistant state updates are required.
 
-## Extended By-alarm dialog (experimental, SAIG2)
+## Extended By-alarm dialog (SAIG2)
 
-In **Configure**, enable **Use the extended By-alarm dialog instead of More info**
-to opt in for that gateway. The option is off by default. No extra integration
+In **Configure**, enable **Use the extended By-alarm dialog, shield colors and badges**
+to replace More info for that gateway. With this option off (default), the compact
+card keeps its native shield colors and shows no badges. Original SAIG cards
+always retain this appearance. The countdown setting remains independent. No extra integration
 or dashboard YAML is required. Reload the dashboard after updating the card.
 
 The dialog shows the estimated exit countdown when available, area-specific alarm

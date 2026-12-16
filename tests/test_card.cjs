@@ -202,6 +202,9 @@ test("compact card keeps the countdown last, including after a badge disappears"
   try {
     attributes.zone_aperte = ["A"];
     card._updateBadges();
+    assert.deepEqual(children, [card._clock]);
+    attributes.byalarm_extended_dialog = true;
+    card._updateBadges();
     assert.equal(children.length, 2);
     assert.equal(children[0].title, "Open zones: 1\nA");
     assert.equal(children.at(-1), card._clock);
@@ -237,4 +240,26 @@ test("shield follows memory, open zones, exclusions and then panel state", () =>
   data.active = true;
   assert.equal(color(), "#d32f2f");
   assert.equal(context.byAlarmTone("armed_away", data), "#d32f2f");
+});
+
+test("compact shield preserves the native style by default and restores it on opt-out", () => {
+  const { card, attributes } = fixture();
+  let color = "native";
+  const icon = { querySelector: () => null, style: {
+    getPropertyValue: () => color, getPropertyPriority: () => "",
+    setProperty: (_, value) => { color = value; }
+  } };
+  card._innerCard = {};
+  card._fitIndicators = () => {};
+  card._patchOptions = () => true;
+  card._deepQueryAll = () => [icon];
+  attributes.allarme_in_memoria = true;
+  card._applyPatches();
+  assert.equal(color, "native");
+  attributes.byalarm_extended_dialog = true;
+  card._applyPatches();
+  assert.equal(color, "#d32f2f");
+  delete attributes.byalarm_extended_dialog;
+  card._applyPatches();
+  assert.equal(color, "native");
 });

@@ -123,7 +123,7 @@ class ByAlarmCard extends HTMLElement {
   _updateBadges() {
     if (!this._indicators) return;
     const panel = this._hass?.states[this._config.entity];
-    const badges = this._config.show_zones === false ? [] :
+    const badges = panel?.attributes?.byalarm_extended_dialog !== true || this._config.show_zones === false ? [] :
       byAlarmBadges(panel, this._hass?.language?.startsWith("it"));
     const nodes = badges.map(({ label, icon, value, color, names }) => {
       const badge = document.createElement("button");
@@ -204,12 +204,20 @@ class ByAlarmCard extends HTMLElement {
     this._fitIndicators();
     const ready = this._patchOptions();
     const panel = this._hass?.states[this._config.entity];
-    if (!this._innerCard || !panel) return ready;
+    if (!this._innerCard || panel?.attributes?.byalarm_extended_dialog !== true) {
+      this._restoreShield?.();
+      this._restoreShield = null;
+      return ready;
+    }
     const icon = this._deepQueryAll(this._innerCard, "ha-state-icon")[0] ||
       this._deepQueryAll(this._innerCard, "ha-tile-icon")[0];
+    this._restoreShield?.();
+    this._restoreShield = null;
     if (!icon) return false;
+    const restore = [];
+    this._restoreShield = () => restore.forEach(undo => undo());
     const tone = byAlarmTone(panel.state, byAlarmSummary(panel.attributes));
-    return paintByAlarmShield(icon, tone) && ready;
+    return paintByAlarmShield(icon, tone, restore) && ready;
   }
 
   /**
@@ -395,9 +403,17 @@ function byAlarmTone(state, data) {
 // Keep HA's actual shield path (including the moon for Night). A CSS color
 // cannot contain a gradient, so put the paint server in the same SVG tree.
 let shieldSerial = 0;
-function paintByAlarmShield(icon, tone) {
+function paintByAlarmShield(icon, tone, restore) {
+  const paint = (style, property, value) => {
+    if (restore) {
+      const original = style.getPropertyValue(property);
+      const priority = style.getPropertyPriority(property);
+      restore.push(() => style.setProperty(property, original, priority));
+    }
+    style.setProperty(property, value, "important");
+  };
   const color = tone === "split" ? alarmTones.opened : tone;
-  icon.style.setProperty("color", color, "important");
+  paint(icon.style, "color", color);
   let node = icon;
   while (node) {
     const root = node.shadowRoot || node;
@@ -417,10 +433,11 @@ function paintByAlarmShield(icon, tone) {
           gradient.appendChild(stop);
         }
         svg.appendChild(gradient);
+        restore?.push(() => gradient.remove());
       }
       if (tone !== "split") gradient?.remove();
       const fill = tone === "split" ? "url(#" + gradient.id + ")" : color;
-      for (const path of paths) path.style.setProperty("fill", fill, "important");
+      for (const path of paths) paint(path.style, "fill", fill);
       return true;
     }
     node = root.querySelector("ha-state-icon, ha-icon, ha-svg-icon");
