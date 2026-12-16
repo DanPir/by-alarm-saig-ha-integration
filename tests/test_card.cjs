@@ -448,8 +448,8 @@ test("partial confirmation skips unrelated activity and respects remapped modes"
     zone_aperte: ["PIR"], zone_aperte_per_parziale: { ParB: [] },
   }};
   const prompts = [];
-  const review = state => context.confirmPartialAttempt(() => panel, state, names => {
-    prompts.push([...names]);
+  const review = state => context.confirmPartialAttempt(() => panel, state, read => {
+    prompts.push([...read().names]);
     return false;
   });
   assert.equal(await review("armed_night"), true);
@@ -463,65 +463,110 @@ test("partial confirmation skips unrelated activity and respects remapped modes"
   assert.deepEqual(prompts, [["Window"], ["PIR", "Window"]]);
 });
 
-test("recheck the live partial after consent, including cancellation and cleared sensors", async () => {
+test("confirmation rejects a stale click, changed mapping or lost permission", async () => {
   const panel = { state: "disarmed", attributes: {
-    partial_mode_mapping: { ParA: "armed_night" }, zone_aperte: ["Window"] } };
-  const prompts = [];
-  const review = ask => context.confirmPartialAttempt(() => panel, "armed_night", ask);
-  assert.equal(await review(names => {
-    prompts.push([...names]);
-    if (prompts.length === 2) return false;
-    panel.attributes.zone_aperte.push("Door");
-    return true;
-  }), false);
-  assert.deepEqual(prompts, [["Window"], ["Door", "Window"]]);
-  assert.equal(await review(() => { panel.attributes.zone_aperte = []; return true; }), true);
-  panel.attributes.zone_aperte = ["Door"];
-  assert.equal(await review(() => { panel.state = "arming"; return true; }), false);
-});
-
-test("exclusions require explicit approval of the latest preview, including for Tot", async () => {
-  const panel = { state: "disarmed", attributes: {
-    partial_mode_mapping: { ParA: "armed_night" }, zone_aperte: ["Window", "PIR"],
-    zone_aperte_per_parziale: { ParA: ["Window"] },
-    exclusion_confirmations: { ParA: "first", Tot: "total" },
-  }};
+    partial_mode_mapping: { ParA: "armed_night" }, zone_aperte: ["Window"],
+    exclusion_confirmations: { ParA: "first", Tot: "total" } } };
   const review = (state, ask) => context.confirmPartialAttempt(() => panel, state, ask);
-  let prompts = 0;
-  const decision = await review("armed_night", (names, mode, canExclude) => {
-    assert.equal(mode, "ParA");
-    assert.equal(canExclude, true);
-    assert.deepEqual([...names], ["Window"]);
-    prompts++;
-    panel.attributes.exclusion_confirmations.ParA = "latest";
-    return "exclude";
-  });
-  assert.equal(prompts, 2);
-  assert.equal(decision.confirmation, "latest");
-  assert.equal(decision.mode, "ParA");
-  assert.equal(await review("armed_away", () => true), true);
-  assert.equal((await review("armed_away", () => "exclude")).mode, "Tot");
-  delete panel.attributes.exclusion_confirmations.ParA;
-  assert.equal(await review("armed_night", () => "exclude"), false);
-  assert.equal(await review("armed_night", () => false), false);
+  assert.equal(await review("armed_night", read => {
+    const before = read();
+    panel.attributes.zone_aperte.push("Door");
+    return before;
+  }), false);
+  assert.equal(await review("armed_away", read => read()).then(d => d.mode), "Tot");
+  assert.equal(await review("armed_night", read => {
+    const before = read();
+    delete panel.attributes.exclusion_confirmations.ParA;
+    return before;
+  }), false);
+  assert.equal(await review("armed_night", read => read()), false);
+  assert.equal(await review("armed_night", read => {
+    panel.attributes.partial_mode_mapping.ParA = "armed_home";
+    return read();
+  }), false);
 });
 
-test("closing one approved zone keeps consent for the remaining zone", async () => {
-  const attributes = {
-    partial_mode_mapping: { ParA: "armed_night" },
-    zone_aperte_per_parziale: { ParA: ["Door", "Window"] },
-    exclusion_confirmations: { ParA: "scope.door.window" },
+function livePromptFixture(t) {
+  const { card, attributes } = fixture();
+  card.isConnected = true;
+  card.appendChild = () => {};
+  card._innerCard = null;
+  card._hass.states.panel.state = "disarmed";
+  Object.assign(attributes, {
+    partial_mode_mapping: { ParA: "armed_night" }, zone_aperte: ["PIR", "Door"],
+    zone_aperte_per_parziale: { ParA: ["Door"] }, exclusion_confirmations: { ParA: "first" }
+  });
+  const buttons = [{}, {}, {}], headings = [{}, {}];
+  const list = { replaceChildren(...rows) { this.names = rows.map(row => row.textContent); } };
+  const dialog = {
+    querySelector: key => key === "ul" ? list : {},
+    querySelectorAll: key => key === "button" ? buttons : headings,
+    showModal() { this.open = true; }, close() { this.open = false; }
   };
-  let prompts = 0;
-  const decision = await context.confirmPartialAttempt(
-    () => ({ state: "disarmed", attributes }), "armed_night", () => {
-      prompts++;
-      attributes.zone_aperte_per_parziale.ParA = ["Window"];
-      attributes.exclusion_confirmations.ParA = "scope.window";
-      return "exclude";
-    });
-  assert.equal(prompts, 1);
-  assert.equal(decision.confirmation, "scope.window");
+  const create = context.document.createElement;
+  t.after(() => { context.document.createElement = create; });
+  context.document.createElement = () => ({
+    attachShadow: () => ({ querySelector: () => dialog }), remove() {}
+  });
+  const push = (names, token) => {
+    attributes.zone_aperte_per_parziale.ParA = names;
+    attributes.exclusion_confirmations.ParA = token;
+    card.hass = { ...card._hass };
+  };
+  return { card, attributes, buttons, list, dialog, push };
+}
+
+test("same live dialog switches between both actions and tracks only relevant zones", async t => {
+  const { card, buttons, list, dialog, push } = livePromptFixture(t);
+  const [, normal, exclude] = buttons;
+  const decision = card._reviewCompact("armed_night");
+  assert.deepEqual(list.names, ["Door"]);
+  assert.ok(normal.disabled && !exclude.disabled);
+  push(["Window", "Door"], "both");
+  assert.deepEqual(list.names, ["Door", "Window"]);
+  push(["Window"], "window");
+  assert.deepEqual(list.names, ["Window"]);
+  push([], undefined);
+  assert.ok(dialog.open && !normal.disabled && exclude.disabled);
+  assert.deepEqual(list.names, []);
+  push(["Door"], "latest");
+  assert.ok(dialog.open && normal.disabled && !exclude.disabled);
+  exclude.onclick();
+  const result = await decision;
+  assert.equal(result.confirmation, "latest");
+  assert.equal(result.mode, "ParA");
+});
+
+test("clearing the last zone requires explicit normal arming", async t => {
+  const { card, buttons, dialog, push } = livePromptFixture(t);
+  const decision = card._reviewCompact("armed_night");
+  push([], undefined);
+  buttons[2].onclick();
+  assert.ok(dialog.open);
+  buttons[1].onclick();
+  assert.equal(await decision, true);
+});
+
+test("stale click updates the list without sending and lost permission leaves Cancel", async t => {
+  const { card, attributes, buttons, dialog, list, push } = livePromptFixture(t);
+  const decision = card._reviewCompact("armed_night");
+  attributes.zone_aperte_per_parziale.ParA.push("Window");
+  buttons[2].onclick();
+  assert.ok(dialog.open);
+  assert.deepEqual(list.names, ["Door", "Window"]);
+  push(["Door"], undefined);
+  assert.ok(buttons[1].disabled && buttons[2].disabled);
+  buttons[0].onclick();
+  assert.equal(await decision, false);
+});
+
+test("a panel state change closes the active review", async t => {
+  const { card, dialog, push } = livePromptFixture(t);
+  const decision = card._reviewCompact("armed_night");
+  card._hass.states.panel.state = "arming";
+  push([], undefined);
+  assert.equal(await decision, false);
+  assert.equal(dialog.open, false);
 });
 
 test("arming title follows language and the configured mode label", () => {

@@ -49,8 +49,7 @@ class ByAlarmCard extends HTMLElement {
     const id = this._config.entity;
     return confirmPartialAttempt(
       () => this.isConnected && this._config.entity === id && this._hass.states[id], state,
-      (names, _, canExclude) => askAboutZones(this, names, state,
-        this._hass.language?.startsWith("it"), canExclude, this._config.labels)
+      read => askAboutZones(this, read, state, this._hass.language?.startsWith("it"), this._config.labels)
     );
   }
 
@@ -209,6 +208,7 @@ class ByAlarmCard extends HTMLElement {
   }
 
   disconnectedCallback() {
+    zonePrompts.get(this)?.cancel();
     this._immediate?.reset();
     this._sizeObserver?.disconnect();
     clearTimeout(this._clockTimer);
@@ -235,6 +235,7 @@ class ByAlarmCard extends HTMLElement {
     const changed = this._hass?.states[this._config?.entity] !== hass.states[this._config?.entity]
       || this._hass?.language !== hass.language;
     this._hass = hass;
+    zonePrompts.get(this)?.update();
     if (changed) {
       this._immediate?.update();
       this._updateBadges();
@@ -521,7 +522,10 @@ function armingTitle(state, it, labels) {
   return it ? `Inserimento ${name}` : `Arming ${name}`;
 }
 
-function askAboutZones(parent, names, state, it, canExclude, labels) {
+const zonePrompts = new WeakMap();
+
+function askAboutZones(parent, read, state, it, labels) {
+  if (zonePrompts.has(parent)) return false;
   const host = document.createElement("div");
   const shadow = host.attachShadow({ mode: "open" });
   shadow.innerHTML = `
@@ -538,41 +542,67 @@ function askAboutZones(parent, names, state, it, canExclude, labels) {
       footer { display:flex; flex-wrap:wrap; justify-content:flex-end; margin-top:16px; gap:8px }
       button { min-height:44px; padding:0 12px; border:0; border-radius:12px;
         font:inherit; font-weight:500; cursor:pointer; background:transparent; color:var(--primary-color) }
-      button:last-child { background:var(--secondary-background-color); color:var(--error-color) }
+      button:not(:first-child):enabled { background:var(--secondary-background-color) }
+      button:last-child:enabled { color:var(--error-color) }
+      button:disabled { color:var(--disabled-text-color, #888); cursor:default }
+      [hidden] { display:none }
     </style>
     <dialog aria-labelledby="zone-question"><strong id="zone-question"></strong>
-      <p></p><ul></ul><p></p><footer><button autofocus></button><button></button></footer>
+      <div aria-live="polite" aria-atomic="true"><p></p><ul></ul><p></p></div>
+      <footer><button autofocus></button><button disabled></button><button disabled></button></footer>
     </dialog>`;
   const prompt = shadow.querySelector("dialog");
   prompt.querySelector("strong").textContent = armingTitle(state, it, labels);
   const [heading, warning] = prompt.querySelectorAll("p");
-  heading.textContent = it ? "Zone aperte" : "Open zones";
-  for (const name of names) {
-    const row = document.createElement("li");
-    row.textContent = name;
-    prompt.querySelector("ul").appendChild(row);
-  }
-  const [cancel, exclude] = prompt.querySelectorAll("button");
+  const list = prompt.querySelector("ul");
+  const [cancel, normal, exclude] = prompt.querySelectorAll("button");
   cancel.textContent = it ? "Annulla" : "Cancel";
-  cancel.onclick = () => prompt.close();
-  if (canExclude) {
-    warning.textContent = it ?
-      "La centrale può escludere anche altre zone aperte nell’area. Controlla il badge Zone escluse dopo l’inserimento." :
-      "The panel may also exclude other open zones in this area. Check Excluded zones after arming.";
-    exclude.textContent = it ? "Inserisci con esclusioni" : "Arm with exclusions";
-    exclude.onclick = () => prompt.close("exclude");
-  } else {
-    warning.textContent = it ? "Esclusione non disponibile. Controlla le zone e riprova." :
-      "Exclusion unavailable. Check the zones and try again.";
-    exclude.hidden = true;
-  }
+  normal.textContent = it ? "Procedi normalmente" : "Arm normally";
+  exclude.textContent = it ? "Inserisci con esclusioni" : "Arm with exclusions";
   parent.appendChild(host);
   return new Promise(resolve => {
-    prompt.onclose = () => {
+    let shown;
+    const finish = result => {
+      if (!zonePrompts.delete(parent)) return;
+      if (prompt.open) prompt.close();
       host.remove();
-      resolve(parent.isConnected && canExclude && prompt.returnValue === "exclude" && "exclude");
+      resolve(result);
     };
-    prompt.showModal();
+    const update = () => {
+      const current = read();
+      if (!current || !parent.isConnected) {
+        finish(false);
+        return false;
+      }
+      if (shown?.key === current.key) return true;
+      shown = current;
+      const open = current.names.length > 0;
+      heading.textContent = open ? (it ? "Zone aperte" : "Open zones") :
+        (it ? "Nessuna zona aperta per questa modalità" : "No open zones for this mode");
+      list.replaceChildren(...current.names.map(name => {
+        const row = document.createElement("li");
+        row.textContent = name;
+        return row;
+      }));
+      list.hidden = warning.hidden = !open;
+      normal.disabled = open;
+      exclude.disabled = !open || !current.token;
+      warning.textContent = current.token ? (it ?
+        "La centrale può escludere anche altre zone aperte nell'area. Controlla il badge Zone escluse dopo l'inserimento." :
+        "The panel may also exclude other open zones in this area. Check Excluded zones after arming.") :
+        (it ? "Esclusione non disponibile." : "Exclusion unavailable.");
+      return false;
+    };
+    // If a push overtook the UI, show the new choice before accepting a click.
+    const submit = button => {
+      if (update() && !button.disabled) finish(shown);
+    };
+    zonePrompts.set(parent, { update, cancel: () => finish(false) });
+    cancel.onclick = prompt.onclose = () => finish(false);
+    normal.onclick = () => submit(normal);
+    exclude.onclick = () => submit(exclude);
+    update();
+    if (zonePrompts.has(parent)) prompt.showModal();
   });
 }
 
@@ -582,31 +612,26 @@ async function confirmPartialAttempt(getPanel, state, ask) {
   const partial = state === "armed_away" ? "Tot" :
     partialKeys.find(key => panel.attributes.partial_mode_mapping?.[key] === state);
   if (!partial || panel.state !== "disarmed") return true;
-  let approved, choice, approvedToken;
-  while (true) {
+  const read = () => {
     const current = getPanel();
-    if (current?.state !== "disarmed" || (partial !== "Tot" && current.attributes.partial_mode_mapping?.[partial] !== state))
-      return false;
+    if (current?.state !== "disarmed") return null;
     const a = current.attributes;
-    const token = a.exclusion_confirmations?.[partial];
-    if (partial === "Tot" && !token && !approved) return true;
+    if (partial !== "Tot" && a.partial_mode_mapping?.[partial] !== state) return null;
+    if (Array.isArray(a.available_insert_modes) && !a.available_insert_modes.includes(partial)) return null;
     const observed = a.zone_aperte_per_parziale?.[partial];
     const opened = Array.isArray(observed) ? observed : a.zone_aperte;
-    if (!Array.isArray(opened) || !opened.length) return true;
+    if (!Array.isArray(opened)) return null;
     const names = [...opened].sort();
-    const preview = JSON.stringify([names, token]);
-    const [scope, ...markers] = (token || "").split(".");
-    const [oldScope, ...previous] = (approvedToken || "").split(".");
-    const onlyClosures = scope && scope === oldScope && markers.length > 0 &&
-      markers.length < previous.length && markers.every(marker => previous.includes(marker));
-    if (preview === approved || onlyClosures) {
-      return choice === "exclude" ? { mode: partial, confirmation: token } : true;
-    }
-    choice = await ask(names, partial, !!token);
-    if (!choice || (choice === "exclude" && !token)) return false;
-    approved = preview;
-    approvedToken = token;
-  }
+    const token = names.length ? a.exclusion_confirmations?.[partial] : undefined;
+    return { names, token, key: JSON.stringify([names, token]) };
+  };
+  const initial = read();
+  if (!initial) return false;
+  if (!initial.names.length || (partial === "Tot" && !initial.token)) return true;
+  const approved = await ask(read);
+  if (!approved || approved.key !== read()?.key) return false;
+  if (!approved.names.length) return true;
+  return approved.token ? { mode: partial, confirmation: approved.token } : false;
 }
 
 function immediateModes(panel) {
@@ -864,8 +889,7 @@ function openByAlarmDialog(root, id, openNative, labels) {
   let timer, last, language, sending = false, controlsKey;
   const review = state => confirmPartialAttempt(
     () => dialog.open && byAlarmPanel(root.hass, id), state,
-    (names, _, canExclude) => askAboutZones(
-      dialog, names, state, root.hass.language?.startsWith("it"), canExclude, labels)
+    read => askAboutZones(dialog, read, state, root.hass.language?.startsWith("it"), labels)
   );
   const immediate = bindImmediate($("#immediate"), () => sending ? null : root.hass, id, active => {
     $("#controls").style.visibility = active ? "hidden" : "";
@@ -890,6 +914,7 @@ function openByAlarmDialog(root, id, openNative, labels) {
     }
   }, () => root.hass.language?.startsWith("it"));
   const cleanup = () => {
+    zonePrompts.get(dialog)?.cancel();
     clearInterval(timer);
     host.remove();
   };
@@ -904,6 +929,7 @@ function openByAlarmDialog(root, id, openNative, labels) {
     if (!panel) { dialog.close(); return; }
     const it = hass.language?.startsWith("it");
     const a = panel.attributes;
+    zonePrompts.get(dialog)?.update();
     immediate.update();
     const modes = byAlarmModes(panel);
     const key = JSON.stringify([modes, panel.state, it, sending]);

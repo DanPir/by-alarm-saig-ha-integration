@@ -533,21 +533,24 @@ layout invalidates it. Live push requests a fresh snapshot after arming or exit 
 Polling alone can miss short arm/disarm cycles. A change to partial membership
 may remain invisible until the next successful activation.
 
-In both the compact card and the extended dialog, standard and immediate
-partial arming check only
-open zones observed in that partial. An empty list skips the prompt. An
-unknown profile falls back to all open zones. While the dialog is open, HA
-continues receiving live updates. Only newly opened zones relevant to the selected
-partial require another decision. A PIR outside the learned partial can
-open or close without invalidating confirmation. If all relevant zones
-clear, the command goes out without requesting exclusions. The panel attribute `zone_aperte_per_parziale` lists
+The compact card and extended dialog check open zones for the selected
+partial, including during immediate activation. With no learned profile,
+they check all open zones. If none are open, arming skips the prompt.
+
+Once open, the dialog follows Home Assistant updates without sending any
+commands. **Arm normally** becomes available when the last relevant zone
+closes. If a relevant zone opens again, only **Arm with exclusions** can
+be enabled, subject to permission. Both buttons stay visible alongside
+**Cancel**. A PIR outside the learned partial does not affect the choice.
+
+The panel attribute `zone_aperte_per_parziale` lists
 open candidates by learned partial. General badges still show every open
 zone. Standard HA arming actions outside the card remain unchanged.
 
 ## Temporary exclusions when arming (SAIG2, experimental)
 
 The compact card and extended dialog show the selected mode name and
-offer **Cancel** or **Arm with exclusions** for Full or a partial when
+enable **Arm with exclusions** for Full or a partial when
 a relevant zone is open and the panel advertises
 `inhibitZonesAllowed` for that mode. On our test system, enabling **Exclude
 zones** (*Escludi zone*) for the integration user and reloading the integration
