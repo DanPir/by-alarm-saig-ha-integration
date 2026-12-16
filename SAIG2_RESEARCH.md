@@ -42,10 +42,13 @@ features. Discovery of SFE_Cmd_Inclusion alone does not establish write
 permission. The mapping between View options and the protocol flags
 remains unverified. Never silently retry a rejected command.
 
-Check whether each zone's `SFE_Cmd_Inclusion` descriptor exposes the
-`enable` flag observed in M5. This is still unverified. For read-only
-diagnostics, count descriptors by flag state (absent, unrecognized,
-false, true) without exporting zone names, identifiers or raw values.
+The read-only `arming_options` diagnostic reports the three advertised
+flags per known mode in `area_modes`. A null flag is missing or unknown.
+`zone_inclusion_enable` counts zones by `SFE_Cmd_Inclusion` status.
+`no_command` means no descriptor, `absent` means no `enable` field,
+and `unrecognized` includes duplicate descriptors. The remaining counts
+are explicit true and false values. No names or IDs are included.
+Start with a successful refresh while disarmed and permissions unchanged.
 
 Compare fresh snapshots for the same zone and operating state with
 only the **Exclude zones** permission changed. Separately check whether

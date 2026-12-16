@@ -270,6 +270,7 @@ LEGACY_ENTRY_DATA = {**USER_INPUT, "source_uid": "client", "area_idsf": 21001}  
 def load_init_module():
     """The integration's __init__ with the few extra Home Assistant stand-ins it imports."""
     modules = {
+        "voluptuous": SimpleNamespace(Required=str, In=tuple),
         "homeassistant.components.http": SimpleNamespace(StaticPathConfig=lambda *a: a),
         "homeassistant.const": SimpleNamespace(
             CONF_HOST="host", CONF_PIN="pin", CONF_USERNAME="username",
@@ -292,9 +293,14 @@ class LegacyEntryTests(unittest.IsolatedAsyncioTestCase):
         init = load_init_module()
         hass = object()
         self.assertTrue(await init.async_setup(hass, {}))
-        init.service.async_register_platform_entity_service.assert_called_once_with(
+        register = init.service.async_register_platform_entity_service
+        self.assertEqual(register.call_count, 2)
+        register.assert_any_call(
             hass, const.DOMAIN, "reset_alarm_memory", entity_domain="alarm_control_panel",
             schema={}, func="async_reset_alarm_memory")
+        register.assert_any_call(
+            hass, const.DOMAIN, "arm_immediate", entity_domain="alarm_control_panel",
+            schema={"mode": ("Tot", "ParA", "ParB", "ParC", "ParD")}, func="async_arm_immediate")
 
     async def setup_with(self, data):
         init = load_init_module()

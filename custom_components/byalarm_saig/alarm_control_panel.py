@@ -17,11 +17,14 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .api import AREA_STATE_MEMORY, ZONE_ALARM_MEMORY, AreaStatus, ByAlarmConnectionError, ByAlarmError
+from .api import (
+    AREA_STATE_MEMORY, ZONE_ALARM_MEMORY, AreaStatus, ByAlarmConnectionError,
+    ByAlarmError, parse_gateway_bool,
+)
 from .const import CONF_DUID, CONF_EXIT_SECONDS, CONF_EXTENDED_DIALOG, CONFIRM_TIMEOUT, DOMAIN
 from .coordinator import ByAlarmCoordinator
 from .memory_reset import has_reset_status, reset_blocker
-from .partial_modes import CONF_PARTIAL_MODES, DEFAULT_MODES
+from .partial_modes import CONF_PARTIAL_MODES, DEFAULT_MODES, INSERT_MODES
 
 _PARTIAL_FEATURES = {
     "armed_night": AlarmControlPanelEntityFeature.ARM_NIGHT,
@@ -217,6 +220,7 @@ class ByAlarmPanel(CoordinatorEntity[ByAlarmCoordinator], AlarmControlPanelEntit
                 attrs["estimated_exit_end"] = self._exit_end
             attrs["raw_insert_state"] = area.raw_insert_state
             attrs["available_insert_modes"] = list(area.insert_modes)
+            attrs["immediate_insert_modes"] = self._immediate_modes()
             attrs["partial_mode_mapping"] = dict(self._partials)
             attrs["raw_area_status"] = area.raw_area_status
         attrs["zone_aperte"] = [z.name for z in zones if z.opened]
@@ -225,6 +229,20 @@ class ByAlarmPanel(CoordinatorEntity[ByAlarmCoordinator], AlarmControlPanelEntit
         # SFE_State_ZoneAlarm: zone dell'ultimo allarme, restano finche' la memoria non viene azzerata (By-alarm Plus)
         attrs["zone_ultimo_allarme"] = [z.name for z in zones if z.zone_id in area.zone_alarms]
         return attrs
+
+    def _immediate_modes(self) -> list[str]:
+        """Return modes with explicit immediate activation permission for this area."""
+        modes = self._saig2_modes() or {}
+        return [mode for mode in INSERT_MODES
+                if parse_gateway_bool(modes.get(mode, {}).get("specialAllowed")) is True]
+
+    async def async_arm_immediate(self, mode: str) -> None:
+        area = self._area()
+        if (not self.coordinator.last_update_success or not area or area.idsf != self._area_idsf
+                or area.exit_time or self.alarm_state != AlarmControlPanelState.DISARMED
+                or mode not in self._immediate_modes()):
+            raise HomeAssistantError("Immediate activation is unavailable for this area or mode")
+        await self._run_command(mode, self.coordinator.async_arm(mode, self._area_idsf, special=True))
 
     async def async_alarm_disarm(self, code: str | None = None) -> None:
         self._check_saig2_mode("Dis")

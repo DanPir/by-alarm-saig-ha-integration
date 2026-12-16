@@ -202,6 +202,14 @@ of affected zones appended — buttons are never disabled, since the
 protocol doesn't expose which arm mode(s) a given zone would actually
 block.
 
+On a disarmed SAIG2 panel, **Immediate activation** appears in the card and
+extended dialog when the gateway permits it for Total or any partial mode. Turn it
+on, then select an eligible mode to arm immediately. Each control resets
+after one attempt, including a rejected request. Standard HA actions remain
+unchanged. The separate `byalarm_saig.arm_immediate` action takes a panel
+target and `mode` (`Tot`, `ParA`, `ParB`, `ParC` or `ParD`). It never requests forced arming or zone
+inhibition. Each partial follows its configured HA mode label.
+
 With the extended dialog enabled on SAIG2, the compact card shows non-empty counts on the right for alarm
 or memory zones (red), open zones (blue) and excluded zones (purple).
 Hover over a badge to see the zone names. An area alarm or memory

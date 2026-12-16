@@ -65,7 +65,7 @@ ARM_COMMANDS = {
 }
 DISARM_COMMAND = ("SFE_Cmd_Dis", "Dis")
 # By-alarm Plus (Saig2): un solo comando per area, SFE_Cmd_Insert, con valore JSON
-# {"mode": "Tot"/"Dis"/"ParA".., "special": attivazione immediata, "forced", "inhibitZones"}
+# {"mode": "Tot"/"Dis"/"ParA".., "special", "forced", "inhibitZones"} (mapping to VIEW unverified)
 # (stesso formato dell'app Vimar VIEW). I modi ammessi per il codice utente stanno in SFE_AvailableInsertMode.
 SAIG2_INSERT_COMMAND = "SFE_Cmd_Insert"
 ZONE_ALARM_MEMORY = "Memory"  # valore di SFE_State_AlarmInfo per una zona con allarme in memoria
@@ -184,6 +184,9 @@ class SystemStatus:
     communicator_batteries: dict[int, int | None] = field(default_factory=dict)
     memory_reset_target: int | None = None
     memory_reset_all_enabled: bool | None = None
+    inclusion_flags: dict[str, int] = field(default_factory=lambda: {
+        "no_command": 0, "absent": 0, "unrecognized": 0, "true": 0, "false": 0,
+    })
 
 
 def _logical_area_id(value: object) -> int | None:
@@ -1021,6 +1024,18 @@ class ByAlarmClient:
                 ))
 
             elif sstype == "SS_Zone":
+                commands = [e for e in elements or ()
+                            if isinstance(e, dict) and e.get("sfetype") == "SFE_Cmd_Inclusion"]
+                if not commands:
+                    flag = "no_command"
+                elif len(commands) != 1:
+                    flag = "unrecognized"
+                elif "enable" not in commands[0]:
+                    flag = "absent"
+                else:
+                    enabled = parse_gateway_bool(commands[0]["enable"])
+                    flag = {True: "true", False: "false", None: "unrecognized"}[enabled]
+                status.inclusion_flags[flag] += 1
                 status.zones.append(ZoneStatus(
                     idsf=block.get("idsf"),
                     name=block.get("name", ""),

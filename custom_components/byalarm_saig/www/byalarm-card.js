@@ -15,6 +15,7 @@ class ByAlarmCard extends HTMLElement {
     if (!config.entity) {
       throw new Error("Devi specificare 'entity' (es. alarm_control_panel.vimar_by_alarm)");
     }
+    this._immediate?.reset();
     this._config = config;
     this._legacyLabels = {
       disarmed: "Disinserito",
@@ -48,18 +49,27 @@ class ByAlarmCard extends HTMLElement {
     if (this._buildingPromise) return this._buildingPromise;
     this._buildingPromise = (async () => {
       const helpers = await window.loadCardHelpers();
-      this._innerCard = await helpers.createCardElement({
+      const tile = {
         type: "tile",
         entity: this._config.entity,
         name: this._config.title,
         features: [{ type: "alarm-modes" }],
-      });
+      };
+      this._innerCard = await helpers.createCardElement(tile);
       if (this._hass) this._innerCard.hass = this._hass;
 
       this.innerHTML = "";
       this.appendChild(this._innerCard);
+      this._immediate = bindImmediate(this, () => this._hass, this._config.entity, active => {
+        this._innerCard.setConfig({ ...tile, features: active ? [] : tile.features });
+        this._schedulePatch();
+      });
+      this._immediate.update();
       this.style.position = "relative";
-      this.style.display = "block";
+      this.style.display = "flex";
+      this.style.flexDirection = "column";
+      this._innerCard.style.flex = "1 1 auto";
+      this._innerCard.style.minHeight = "0";
       this._indicators = document.createElement("div");
       this._indicators.style.cssText = "position:absolute;inset-inline-end:12px;top:17px;" +
         "display:flex;align-items:center;gap:4px;pointer-events:none;white-space:nowrap;" +
@@ -154,6 +164,7 @@ class ByAlarmCard extends HTMLElement {
   }
 
   disconnectedCallback() {
+    this._immediate?.reset();
     this._sizeObserver?.disconnect();
     clearTimeout(this._clockTimer);
     clearTimeout(this._patchTimer);
@@ -180,6 +191,7 @@ class ByAlarmCard extends HTMLElement {
       || this._hass?.language !== hass.language;
     this._hass = hass;
     if (changed) {
+      this._immediate?.update();
       this._updateBadges();
       this._updateClock();
     }
@@ -309,7 +321,11 @@ class ByAlarmCard extends HTMLElement {
   }
 
   getCardSize() {
-    return this._innerCard && this._innerCard.getCardSize ? this._innerCard.getCardSize() : 4;
+    return (this._innerCard?.getCardSize?.() ?? 4) + (this._hasImmediate() ? 1 : 0);
+  }
+
+  _hasImmediate() {
+    return !!this._hass?.states[this._config?.entity]?.attributes.immediate_insert_modes?.length;
   }
 
   /**
@@ -319,10 +335,9 @@ class ByAlarmCard extends HTMLElement {
    * dell'originale).
    */
   getGridOptions() {
-    if (this._innerCard && this._innerCard.getGridOptions) {
-      return this._innerCard.getGridOptions();
-    }
-    return { columns: 6, rows: 2, min_columns: 6, min_rows: 2 };
+    const grid = this._innerCard?.getGridOptions?.() ??
+      { columns: 6, rows: 2, min_columns: 6, min_rows: 2 };
+    return this._hasImmediate() ? { ...grid, rows: 3, min_rows: 3 } : grid;
   }
 
   static getStubConfig(hass) {
@@ -454,6 +469,96 @@ const alarmActions = {
   armed_custom_bypass: ["alarm_arm_custom_bypass", "mdi:shield-half-full", "Custom bypass", "Bypass personalizzato"],
 };
 
+const partialKeys = ["ParA", "ParB", "ParC", "ParD"];
+
+function immediateModes(panel) {
+  if (panel?.state !== "disarmed") return [];
+  const allowed = panel.attributes.immediate_insert_modes;
+  if (!Array.isArray(allowed)) return [];
+  const modes = byAlarmModes(panel);
+  return ["Tot", ...partialKeys].filter(key => allowed.includes(key) &&
+    panel.attributes.available_insert_modes?.includes(key) &&
+    modes.includes(key === "Tot" ? "armed_away" : panel.attributes.partial_mode_mapping?.[key]));
+}
+
+// Each surface owns its selection. Never change the native tile's service calls.
+function bindImmediate(parent, getHass, id, onActive) {
+  const host = document.createElement("div");
+  host.style.flex = "none";
+  parent.appendChild(host);
+  const dom = host.attachShadow({ mode: "open" });
+  dom.innerHTML = `
+    <style>
+      label, section { display:flex; align-items:center; gap:8px; padding:4px 12px }
+      label { justify-content:space-between; cursor:pointer; font-size:14px; min-height:32px }
+      section { flex-wrap:wrap }
+      button { flex:1 1 92px; overflow-wrap:anywhere; background:var(--primary-color); color:var(--text-primary-color,white);
+        font:inherit; border:0; border-radius:12px; padding:8px; cursor:pointer }
+      input { appearance:none; margin:0; width:36px; height:20px; border-radius:12px;
+        background:var(--secondary-text-color); cursor:pointer; flex:none }
+      input:checked { background:var(--primary-color) }
+      input:before { content:""; display:block; margin:3px; width:14px; height:14px;
+        background:white; border-radius:50% }
+      input:checked:before { transform:translateX(16px) }
+      section:empty { display:none }
+      [role=alert] { color:var(--error-color); padding-inline:12px }
+    </style>
+    <section></section><label><span></span><input type="checkbox" role="switch"></label>
+    <div role="alert"></div>`;
+  const toggle = dom.querySelector("input");
+  const actions = dom.querySelector("section");
+  const error = dom.querySelector("[role=alert]");
+  let active = false, sending = false, previous;
+  const panel = () => getHass()?.states[id];
+  function update() {
+    const current = panel();
+    const modes = immediateModes(current);
+    const it = getHass()?.language?.startsWith("it");
+    if (!modes.length) {
+      toggle.checked = false;
+      error.textContent = "";
+    }
+    host.hidden = !modes.length;
+    toggle.disabled = sending;
+    if (active !== toggle.checked) {
+      active = toggle.checked;
+      onActive(active);
+    }
+    const key = JSON.stringify([active, sending, modes, it, current?.attributes.partial_mode_mapping]);
+    if (key === previous) return;
+    previous = key;
+    dom.querySelector("span").textContent = it ? "Attivazione immediata" : "Immediate activation";
+    actions.replaceChildren();
+    if (!active) return;
+    for (const mode of modes) {
+      const state = mode === "Tot" ? "armed_away" : current.attributes.partial_mode_mapping[mode];
+      const button = document.createElement("button");
+      button.type = "button";
+      button.disabled = sending;
+      button.textContent = alarmActions[state][it ? 3 : 2] + (it ? " subito" : " now");
+      button.onclick = async () => {
+        if (!active || sending || !host.isConnected || !actions.contains(button) ||
+            !immediateModes(panel()).includes(mode)) return;
+        sending = true;
+        error.textContent = "";
+        update();
+        try {
+          await getHass().callService("byalarm_saig", "arm_immediate", { entity_id: id, mode });
+        } catch (err) {
+          error.textContent = err.message || (it ? "Comando rifiutato" : "Command rejected");
+        } finally {
+          sending = false;
+          toggle.checked = false;
+          update();
+        }
+      };
+      actions.appendChild(button);
+    }
+  }
+  toggle.onchange = () => { error.textContent = ""; update(); };
+  return { update, reset() { toggle.checked = false; error.textContent = ""; update(); } };
+}
+
 function byAlarmModes(panel) {
   const a = panel.attributes;
   if (!Array.isArray(a.available_insert_modes) || a.code_format || a.code_arm_required) return [];
@@ -461,7 +566,7 @@ function byAlarmModes(panel) {
   const modes = [];
   if (allowed.has("Dis")) modes.push("disarmed");
   if (panel.state !== "disarmed") return modes;
-  for (const key of ["ParA", "ParB", "ParC", "ParD"]) {
+  for (const key of partialKeys) {
     const mode = a.partial_mode_mapping?.[key];
     if (allowed.has(key) && mode?.startsWith("armed_") && Object.hasOwn(alarmActions, mode))
       modes.push(mode);
@@ -566,7 +671,7 @@ function openByAlarmDialog(root, id, openNative) {
       <header><strong id="name"></strong><button id="close" autofocus>×</button></header>
       <div id="status" role="status"></div>
       <div id="ring"><div id="center"><ha-icon></ha-icon><div id="time"></div></div></div>
-      <div id="controls"></div><div id="error" role="alert"></div><div id="summary"></div>
+      <div id="controls"></div><div id="immediate"></div><div id="error" role="alert"></div><div id="summary"></div>
       <div id="reset-result" role="status"></div>
       <div id="reset" hidden>
         <button id="reset-start"></button>
@@ -577,6 +682,9 @@ function openByAlarmDialog(root, id, openNative) {
   const $ = sel => shadow.querySelector(sel);
   const dialog = $("dialog");
   let timer, last, language, sending = false, controlsKey;
+  const immediate = bindImmediate($("#immediate"), () => sending ? null : root.hass, id, active => {
+    $("#controls").style.display = active ? "none" : "";
+  });
   const reset = $("#reset");
   const updateReset = bindMemoryReset(reset, () => sending ? null : byAlarmPanel(root.hass, id), async () => {
     sending = true;
@@ -610,6 +718,7 @@ function openByAlarmDialog(root, id, openNative) {
     if (!panel) { dialog.close(); return; }
     const it = hass.language?.startsWith("it");
     const a = panel.attributes;
+    immediate.update();
     const modes = byAlarmModes(panel);
     const key = JSON.stringify([modes, panel.state, it, sending]);
     if (controlsKey !== key) {

@@ -217,9 +217,12 @@ class ByAlarmCoordinator(DataUpdateCoordinator[SystemStatus]):
             status = again
         return status
 
-    async def _send_insert(self, area_idsf: int, mode: str) -> None:
+    async def _send_insert(self, area_idsf: int, mode: str, *, special: bool = False) -> None:
         version = self._insert_versions.get(area_idsf, 0)
-        await self.client.async_insert_saig2(area_idsf, mode)
+        if special:
+            await self.client.async_insert_saig2(area_idsf, mode, special=True)
+        else:
+            await self.client.async_insert_saig2(area_idsf, mode)
         if (self._insert_versions.get(area_idsf, 0) != version and self.last_update_success
                 and self.area_insert(area_idsf) == mode):
             self._confirm_targets.pop(area_idsf, None)
@@ -228,12 +231,13 @@ class ByAlarmCoordinator(DataUpdateCoordinator[SystemStatus]):
             return
         self._start_confirm(area_idsf, mode)
 
-    async def async_arm(self, mode: str, area_idsf: int | None = None) -> None:
+    async def async_arm(self, mode: str, area_idsf: int | None = None, *, special: bool = False) -> None:
         area_idsf = area_idsf if area_idsf is not None else self.area_idsf
         if self.saig2:
-            return await self._send_insert(area_idsf, mode)
-        else:
-            await self.client.async_arm(mode, area_idsf)
+            return await self._send_insert(area_idsf, mode, special=special)
+        if special:
+            raise ValueError("Immediate activation requires SAIG2")
+        await self.client.async_arm(mode, area_idsf)
         self._start_confirm(area_idsf, mode)
 
     async def async_disarm(self, area_idsf: int | None = None) -> None:

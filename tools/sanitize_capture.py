@@ -38,7 +38,22 @@ def shape(value):
     return info
 
 
-def summarize(frame):
+def insert_options(value):
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except (ValueError, RecursionError):
+            return {}
+    if not isinstance(value, dict):
+        return {}
+    options = {key: value[key] for key in ("special", "forced", "inhibitZones")
+               if type(value.get(key)) is bool}
+    if value.get("mode") in ("Tot", "Dis", "ParA", "ParB", "ParC", "ParD"):
+        options["mode"] = value["mode"]
+    return options
+
+
+def summarize(frame, insert_flags=False):
     if not isinstance(frame, dict) or "function" not in frame:
         return None
     fn = known(frame["function"], FUNCTIONS)
@@ -64,6 +79,9 @@ def summarize(frame):
                     continue
                 name = known(entry["sfetype"], COMMANDS | STATES)
                 item = {"sfetype": name}
+                if (insert_flags and fn == "doaction" and result["type"] == "request"
+                        and key == "args" and name == "SFE_Cmd_Insert"):
+                    item["insert_options"] = insert_options(entry.get("value"))
                 if name != "other" and "value" in entry:
                     item["value_shape"] = shape(entry["value"])
                 if name in COMMANDS and type(entry.get("enable")) is bool:
@@ -75,7 +93,7 @@ def summarize(frame):
     return result
 
 
-def sanitize(text):
+def sanitize(text, insert_flags=False):
     """Accept JSON, arrays of frames or one JSON frame per line in a text export."""
     text = text.lstrip("\ufeff")
     frames = []
@@ -93,7 +111,7 @@ def sanitize(text):
             except (ValueError, RecursionError):
                 skipped += 1
     for record in records:
-        item = summarize(record)
+        item = summarize(record, insert_flags)
         if item is None:
             skipped += 1
         else:
@@ -103,6 +121,8 @@ def sanitize(text):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--insert-flags", action="store_true",
+                        help="Include known insertion modes and boolean flags in command requests")
     parser.add_argument("source", type=Path, help="JSON, JSONL or UTF-8 text export")
     parser.add_argument("-o", "--output", type=Path, help="New output file (never overwritten)")
     args = parser.parse_args()
@@ -110,7 +130,7 @@ def main():
     try:
         raw = args.source.read_bytes()
         encoding = "utf-16" if raw.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig"
-        report = sanitize(raw.decode(encoding))
+        report = sanitize(raw.decode(encoding), args.insert_flags)
         if not report["frames"]:
             parser.error("No JSON frames found. Export the WebSocket messages as text.")
         with dest.open("x", encoding="utf-8") as output:

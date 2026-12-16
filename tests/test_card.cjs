@@ -321,3 +321,57 @@ test("compact shield preserves the native style by default and restores it on op
   card._applyPatches();
   assert.equal(color, "native");
 });
+
+test("immediate activation follows permissions, remapping and disarmed state", () => {
+  const panel = { state: "disarmed", attributes: {
+    available_insert_modes: ["Dis", "Tot", "ParA", "ParB"],
+    partial_mode_mapping: { ParA: "armed_home", ParB: "armed_night" },
+    immediate_insert_modes: ["ParA", "ParB"],
+  }};
+  assert.deepEqual([...context.immediateModes(panel)], ["ParA", "ParB"]);
+  panel.attributes.immediate_insert_modes = ["ParB", "ParD"];
+  assert.deepEqual([...context.immediateModes(panel)], ["ParB"]);
+  panel.attributes.code_arm_required = true;
+  assert.equal(context.immediateModes(panel).length, 0);
+  panel.attributes.code_arm_required = false;
+  panel.state = "arming";
+  assert.equal(context.immediateModes(panel).length, 0);
+});
+
+test("immediate toggle sends only on click and resets on success or rejection", async () => {
+  const create = context.document.createElement;
+  let buttons = [];
+  const nodes = { input: { checked: false }, span: {}, "[role=alert]": {}, section: {
+    replaceChildren() { buttons = []; }, appendChild(b) { buttons.push(b); },
+    contains(b) { return buttons.includes(b); }
+  }};
+  const host = { style: {}, isConnected: true, attachShadow: () => ({ querySelector: k => nodes[k] }) };
+  context.document.createElement = tag => tag === "div" ? host : {};
+  const calls = [];
+  const hass = { states: { panel: { state: "disarmed", attributes: {
+    available_insert_modes: ["Tot", "ParA", "ParB", "ParC", "ParD"],
+    immediate_insert_modes: ["Tot", "ParA", "ParB", "ParC", "ParD"],
+    partial_mode_mapping: { ParA: "armed_home", ParB: "armed_night",
+      ParC: "armed_custom_bypass", ParD: "armed_vacation" } } } },
+    async callService(...args) { calls.push(args); if (calls.length === 5) throw Error("blocked"); } };
+  try {
+    const widget = context.bindImmediate({ appendChild() {} }, () => hass, "panel", () => {});
+    widget.update();
+    assert.equal(buttons.length, 0);
+    const labels = ["Away", "Home", "Night", "Custom bypass", "Vacation"];
+    for (const [i, mode] of ["Tot", "ParA", "ParB", "ParC", "ParD"].entries()) {
+      nodes.input.checked = true;
+      nodes.input.onchange();
+      assert.equal(calls.length, i);
+      const stale = buttons[i];
+      assert.equal(stale.textContent, labels[i] + " now");
+      await stale.onclick();
+      await stale.onclick();
+      assert.equal(nodes.input.checked, false);
+      assert.equal(calls.length, i + 1);
+      assert.deepEqual(JSON.parse(JSON.stringify(calls[i])),
+        ["byalarm_saig", "arm_immediate", { entity_id: "panel", mode }]);
+    }
+    assert.equal(nodes["[role=alert]"].textContent, "blocked");
+  } finally { context.document.createElement = create; }
+});
