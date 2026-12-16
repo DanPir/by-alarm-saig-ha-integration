@@ -17,7 +17,9 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .api import ActivationLine, DeviceStatus, SystemStatus, ZoneStatus
+from .api import (
+    AREA_STATE_MEMORY, ZONE_ALARM_MEMORY, ActivationLine, DeviceStatus, SystemStatus, ZoneStatus,
+)
 from .const import CONF_DUID, DOMAIN
 from .coordinator import ByAlarmCoordinator
 
@@ -153,6 +155,17 @@ class ByAlarmSystemSensor(CoordinatorEntity[ByAlarmCoordinator], BinarySensorEnt
         if status is None:
             return None
         return self.entity_description.value_fn(status)
+
+    @property
+    def extra_state_attributes(self) -> dict | None:
+        status = self.coordinator.data
+        if self.entity_description.key != "area_alarm_memory" or not status or not status.saig2:
+            return None
+        return {
+            "aree_in_memoria": [a.name for a in status.areas if AREA_STATE_MEMORY in a.area_states],
+            "zone_in_memoria": [z.name for z in status.zones if z.alarm_info == ZONE_ALARM_MEMORY],
+            "memory_reset_all_enabled": status.memory_reset_all_enabled,
+        }
 
 
 def _find_zone(status: SystemStatus | None, idsf: int) -> ZoneStatus | None:

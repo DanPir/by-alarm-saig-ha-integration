@@ -470,6 +470,43 @@ function byAlarmModes(panel) {
   return [...new Set(modes)];
 }
 
+function canResetMemory(panel) {
+  return panel?.state === "disarmed" && panel.attributes.memory_reset_available === true &&
+    byAlarmSummary(panel.attributes).active;
+}
+
+function bindMemoryReset(box, currentPanel, send) {
+  const start = box.querySelector("#reset-start");
+  const actions = box.querySelector("#confirm-reset");
+  const cancel = box.querySelector("#cancel-reset");
+  const confirm = box.querySelector("#reset-send");
+  const message = box.querySelector("[role=status]");
+  let step = "idle", previous;
+  function update() {
+    const panel = currentPanel();
+    box.hidden = !canResetMemory(panel);
+    if (box.hidden || previous !== panel) step = "idle";
+    previous = panel;
+    start.hidden = step === "confirm";
+    actions.hidden = !start.hidden;
+    message.textContent = step === "confirm" ? box.dataset.question : "";
+  }
+  start.onclick = () => {
+    step = "confirm";
+    update();
+    if (!box.hidden && !actions.hidden) cancel.focus();
+  };
+  cancel.onclick = confirm.onclick = event => {
+    if (step !== "confirm") return;
+    const submit = event.currentTarget === confirm && currentPanel() === previous && canResetMemory(previous);
+    step = "idle";
+    update();
+    if (submit) return send();
+    if (!box.hidden) start.focus();
+  };
+  return update;
+}
+
 function openByAlarmDialog(root, id, openNative) {
   const host = document.createElement("div");
   const shadow = host.attachShadow({ mode: "open" });
@@ -503,6 +540,7 @@ function openByAlarmDialog(root, id, openNative) {
       #controls button[aria-pressed=true] { background:#9e9e9e; color:#111; opacity:1 }
       #controls ha-icon { color:inherit; --mdc-icon-size:24px }
       #error { color:var(--error-color); overflow-wrap:anywhere }
+      #reset-result { color:var(--success-color, #388e3c); text-align:center }
       section { border-top:1px solid var(--divider-color); padding:12px 0 }
       section div { flex:1; overflow-wrap:anywhere }
       section span { color:var(--secondary-text-color); display:block }
@@ -510,6 +548,9 @@ function openByAlarmDialog(root, id, openNative) {
       section ha-icon { --mdc-icon-size:24px; color:var(--secondary-text-color) }
       section.active ha-icon { color:var(--tone) }
       section.active b { background:var(--tone); color:var(--ink) }
+      #reset { text-align:center; margin-bottom:8px }
+      #reset-start, #reset-send { color:var(--error-color); font-weight:500 }
+      #reset [role=status] { color:var(--secondary-text-color); font-size:14px }
       footer { text-align:end }
     </style>
     <dialog aria-labelledby="name">
@@ -517,11 +558,37 @@ function openByAlarmDialog(root, id, openNative) {
       <div id="status" role="status"></div>
       <div id="ring"><div id="center"><ha-icon></ha-icon><div id="time"></div></div></div>
       <div id="controls"></div><div id="error" role="alert"></div><div id="summary"></div>
+      <div id="reset-result" role="status"></div>
+      <div id="reset" hidden>
+        <button id="reset-start"></button>
+        <div role="status"></div>
+        <div id="confirm-reset" hidden>
+          <button id="cancel-reset"></button><button id="reset-send"></button>
+        </div>
+      </div>
       <footer><button id="native"></button></footer>
     </dialog>`;
   const $ = sel => shadow.querySelector(sel);
   const dialog = $("dialog");
   let timer, last, language, sending = false, controlsKey;
+  const reset = $("#reset");
+  const updateReset = bindMemoryReset(reset, () => sending ? null : byAlarmPanel(root.hass, id), async () => {
+    sending = true;
+    $("#error").textContent = "";
+    $("#reset-result").textContent = "";
+    render();
+    try {
+      await root.hass.callService("byalarm_saig", "reset_alarm_memory", { entity_id: id });
+      $("#reset-result").textContent = root.hass.language?.startsWith("it") ?
+        "Memoria visibile azzerata." : "Visible memory cleared.";
+    } catch (error) {
+      $("#error").textContent = error.message || (root.hass.language?.startsWith("it") ?
+        "Azzeramento non confermato" : "Reset unconfirmed");
+    } finally {
+      sending = false;
+      if (dialog.open) render();
+    }
+  });
   const cleanup = () => {
     clearInterval(timer);
     host.remove();
@@ -558,6 +625,7 @@ function openByAlarmDialog(root, id, openNative) {
               !byAlarmModes(current).includes(mode)) return;
           sending = true;
           $("#error").textContent = "";
+          $("#reset-result").textContent = "";
           render();
           try {
             await root.hass.callService("alarm_control_panel", service, { entity_id: id });
@@ -576,8 +644,17 @@ function openByAlarmDialog(root, id, openNative) {
     if ($("#time").textContent !== text) $("#time").textContent = text;
     $("#ring").style.setProperty("--progress", clock ? clock.progress * 100 + "%" : "100%");
     const data = byAlarmSummary(a);
+    if (data.active || panel.state !== "disarmed") $("#reset-result").textContent = "";
     const tone = byAlarmTone(panel.state, data);
     const shield = $("#center ha-icon");
+    if (language !== hass.language || !last) {
+      $("#reset-start").textContent = it ? "Azzera memoria allarme" : "Reset alarm memory";
+      $("#cancel-reset").textContent = it ? "Annulla" : "Cancel";
+      $("#reset-send").textContent = it ? "Azzera" : "Reset";
+      reset.dataset.question = it ? "Comando globale sperimentale. Potrebbe cancellare le memorie di tutte le aree, anche quelle non visibili. Procedere?" :
+        "Experimental global command. This may erase memories in all areas, including hidden ones. Continue?";
+    }
+    updateReset();
     if (panel === last && language === hass.language) {
       paintByAlarmShield(shield, tone);
       return;

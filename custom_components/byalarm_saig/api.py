@@ -181,6 +181,14 @@ class SystemStatus:
     lines: list = field(default_factory=list)  # linee di attivazione (By-alarm Plus)
     communicator_batteries: dict[int, int | None] = field(default_factory=dict)
     memory_reset_descriptors: list[dict] = field(default_factory=list)
+    memory_reset_target: int | None = None
+
+    @property
+    def memory_reset_all_enabled(self) -> bool | None:
+        """Last observed global command flag, independent of alarm state."""
+        if len(self.memory_reset_descriptors) != 1:
+            return None
+        return self.memory_reset_descriptors[0]["flags"].get("enable")
 
 
 def _memory_reset_descriptor(element: dict) -> dict:
@@ -932,6 +940,12 @@ class ByAlarmClient:
             # MemResetAll): gli stati generali stanno in ControlUnitAnomalies, Keyboard ed Expansion.
             if sstype == "SS_SaiPlant_All_Saig2":
                 status.saig2 = True
+                target = block.get("idsf")
+                if type(target) is int and target > 0 and any(
+                    isinstance(e, dict) and e.get("sfetype") == "SFE_Cmd_MemResetAll"
+                    for e in elements or ()
+                ):
+                    status.memory_reset_target = target
                 status.memory_reset_descriptors.extend(
                     _memory_reset_descriptor(e) for e in elements or ()
                     if isinstance(e, dict) and e.get("sfetype") == "SFE_Cmd_MemResetAll"
@@ -1041,6 +1055,17 @@ class ByAlarmClient:
             args=[{"idsf": idsf, "sfetype": sfetype, "value": value}],
             params=[{"accesscode": code}],
         )
+
+    async def async_reset_alarm_memory(self, target: int) -> None:
+        # Experimental empty value. Use the already verified session only.
+        if not self.connected:
+            raise ByAlarmConnectionError("Gateway disconnected")
+        reply = await self._send_and_wait(
+            "doaction", args=[{"idsf": target, "sfetype": "SFE_Cmd_MemResetAll", "value": ""}],
+            params=[{"accesscode": self._sai_accesscode()}],
+        )
+        if reply.get("type") != "response" or reply.get("function") != "doaction":
+            raise ByAlarmConnectionError("Unexpected reset reply")
 
     async def async_arm(self, mode: str, area_idsf: int) -> None:
         if mode not in ARM_COMMANDS:

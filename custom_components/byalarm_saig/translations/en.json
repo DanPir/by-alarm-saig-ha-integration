@@ -1,5 +1,14 @@
 {
   "exceptions": {
+    "reset_unavailable": {
+      "message": "Reset unavailable. Check status and permissions."
+    },
+    "reset_rejected": {
+      "message": "Gateway rejected reset (error {code})."
+    },
+    "reset_unconfirmed": {
+      "message": "Reset unconfirmed. Check VIEW before trying again."
+    },
     "arm_rejected": {
       "message": "The panel rejected arming (error 23)."
     },

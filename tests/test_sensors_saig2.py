@@ -203,6 +203,26 @@ class TestSensorsSaig2(unittest.TestCase):
         self.assertTrue(ids["D_area_alarm_memory"].is_on)
         self.assertFalse(setup(status(plus()))["D_area_alarm_memory"].is_on)
 
+    def test_memory_details_follow_current_state(self):
+        blocks = plus(zone_alarm="[1]")
+        blocks[0]["elements"][0]["enable"] = True
+        blocks[4]["elements"].append({"sfetype": "SFE_State_AreaStatus", "value": "[Memory]"})
+        sensor = setup(status(blocks))["D_area_alarm_memory"]
+        self.assertEqual(sensor.extra_state_attributes, {
+            "aree_in_memoria": ["Area A"], "zone_in_memoria": [], "memory_reset_all_enabled": True})
+        blocks[4]["elements"].pop()
+        blocks[5]["elements"].append({"sfetype": "SFE_State_AlarmInfo", "value": "Memory"})
+        blocks[0]["elements"][0]["enable"] = False
+        sensor.coordinator.data = status(blocks)
+        self.assertEqual(sensor.extra_state_attributes, {
+            "aree_in_memoria": [], "zone_in_memoria": ["Zona 5"], "memory_reset_all_enabled": False})
+        blocks[5]["elements"][-1]["value"] = "Idle"
+        blocks[0]["elements"].append(blocks[0]["elements"][0].copy())
+        sensor.coordinator.data = status(blocks)
+        self.assertFalse(sensor.is_on)
+        self.assertEqual(sensor.extra_state_attributes, {
+            "aree_in_memoria": [], "zone_in_memoria": [], "memory_reset_all_enabled": None})
+
     def test_linee_di_attivazione(self):
         blocks = plus() + [
             {"sstype": "SS_ByalarmCommand_Saig2", "idsf": 30401, "name": "Linea di attivazione 1", "elements": [

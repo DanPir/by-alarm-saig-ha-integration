@@ -1,0 +1,69 @@
+"""Offline tests of the experimental global SAIG2 action."""
+import asyncio
+import unittest
+from unittest.mock import AsyncMock, patch
+
+from test_panels import HomeAssistantError, api, area, setup, status, zone
+
+
+def snapshot(memory=True, enabled=True):
+    return status([
+        {"sstype": "SS_SaiPlant_All_Saig2", "idsf": 42, "elements": [
+            {"sfetype": "SFE_Cmd_MemResetAll", "enable": enabled, "value": ""}]},
+        area(10, "A", "Dis", "[1]", area_status="[Memory]" if memory else "[]"),
+        zone(20, 1, "Z", alarm_info="Memory" if memory else "Idle"),
+    ])
+
+
+class ResetTests(unittest.TestCase):
+    def setUp(self):
+        self.coord, (self.panel,) = setup(snapshot(), 10, {"extended_dialog": True})
+        self.coord.client = AsyncMock()
+        self.send = self.coord.client.async_reset_alarm_memory
+        self.coord.async_refresh = AsyncMock()
+
+    def refreshes(self, *states):
+        pending = iter(states)
+        def refresh():
+            self.coord.data = next(pending)
+        self.coord.async_refresh.side_effect = refresh
+
+    def test_confirmed(self):
+        self.assertTrue(self.panel.extra_state_attributes["memory_reset_available"])
+        self.refreshes(snapshot(), snapshot(False))
+        asyncio.run(self.panel.async_reset_alarm_memory())
+        self.send.assert_awaited_once_with(42)
+        self.assertFalse(self.panel.extra_state_attributes["memory_reset_available"])
+
+    def test_recheck_before_send(self):
+        armed = snapshot()
+        armed.areas[0].raw_insert_state = "Tot"
+        multiple = snapshot()
+        multiple.areas.append(armed.areas[0])
+        for state in (armed, multiple, snapshot(False), snapshot(enabled=False)):
+            self.coord.data = snapshot()
+            self.refreshes(state)
+            with self.assertRaises(HomeAssistantError):
+                asyncio.run(self.panel.async_reset_alarm_memory())
+        self.send.assert_not_awaited()
+
+    def test_rejected(self):
+        self.send.side_effect = api.ByAlarmError(23, "doaction")
+        with self.assertRaises(HomeAssistantError) as err:
+            asyncio.run(self.panel.async_reset_alarm_memory())
+        self.assertEqual(err.exception.translation_placeholders, {"code": "23"})
+        self.send.assert_awaited_once()
+
+    def test_missing_zone_and_timeout_never_retry(self):
+        self.send.side_effect = api.ByAlarmConnectionError("timeout")
+        missing = snapshot(False)
+        missing.zones.clear()
+        self.refreshes(snapshot(), snapshot(), missing, missing)
+        with patch("asyncio.sleep", new_callable=AsyncMock), self.assertRaises(HomeAssistantError) as err:
+            asyncio.run(self.panel.async_reset_alarm_memory())
+        self.assertEqual(err.exception.translation_key, "reset_unconfirmed")
+        self.send.assert_awaited_once()
+
+
+if __name__ == "__main__":
+    unittest.main()

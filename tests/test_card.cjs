@@ -16,6 +16,49 @@ const context = {
 vm.runInNewContext(fs.readFileSync(path.join(__dirname,
   "../custom_components/byalarm_saig/www/byalarm-card.js"), "utf8"), context);
 
+test("reset requires current memory, explicit enable and disarmed state", () => {
+  const attributes = { memory_reset_available: true, allarme_in_memoria: true };
+  const panel = { state: "disarmed", attributes };
+  assert.equal(context.canResetMemory(panel), true);
+  for (const flag of [null, false, undefined, "True"]) {
+    assert.equal(context.canResetMemory({ ...panel, attributes: {
+      ...attributes, memory_reset_available: flag } }), false);
+  }
+  assert.equal(context.canResetMemory({ ...panel, state: "triggered" }), false);
+  assert.equal(context.canResetMemory({ ...panel, attributes: {
+    memory_reset_available: true, zone_ultimo_allarme: ["A"] } }), false);
+});
+
+test("reset cancels, sends once and invalidates a stale confirmation", () => {
+  const nodes = {};
+  const box = { dataset: { question: "?", result: "done" },
+    querySelector: key => nodes[key] = { focus() {} } };
+  let panel = { state: "disarmed", attributes: Object.freeze({
+    zone_in_memoria: ["A"], memory_reset_available: true }) };
+  let sends = 0;
+  const update = context.bindMemoryReset(box, () => panel, () => sends++);
+  const click = key => nodes[key].onclick({ currentTarget: nodes[key] });
+  update();
+  click("#reset-start");
+  update();
+  assert.equal(nodes["[role=status]"].textContent, "?");
+  click("#cancel-reset");
+  assert.equal(nodes["[role=status]"].textContent, "");
+  click("#reset-start");
+  click("#reset-send");
+  click("#reset-send");
+  assert.equal(sends, 1);
+  assert.deepEqual(panel.attributes.zone_in_memoria, ["A"]);
+  click("#reset-start");
+  panel = { ...panel };
+  click("#reset-send");
+  assert.equal(nodes["[role=status]"].textContent, "");
+  assert.equal(sends, 1);
+  panel = null;
+  update();
+  assert.equal(box.hidden, true);
+});
+
 test("device controls and dashboard use the same dialog, preserving other views", () => {
   const entityId = "alarm_control_panel.demo";
   const target = (detail, type = "hass-more-info") => context.byAlarmDialogTarget({ detail, type });

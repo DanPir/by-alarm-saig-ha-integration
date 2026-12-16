@@ -43,8 +43,7 @@ class WebSocketObserver:
             state = "no_memory_reported"
         else:
             state = "incomplete"
-        descriptors = status.memory_reset_descriptors
-        flag = descriptors[0]["flags"].get("enable") if len(descriptors) == 1 else None
+        flag = status.memory_reset_all_enabled
         key = "unknown" if flag is None else ("true" if flag else "false")
         self._reset_samples.setdefault(state, Counter())[key] += 1
 

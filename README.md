@@ -347,7 +347,12 @@ automatically:
   areas) and "alarm memory" are kept. On the Plus the alarm memory is per
   zone: `SFE_State_AlarmInfo` is `Idle`, `Alarm` or `Memory`, so "alarm
   memory" is on when a zone is in `Memory` (or an area status contains
-  `Memory`), and each area panel lists its zones in memory. The Plus does not report the other fields
+  `Memory`), and each area panel lists its zones in memory. The system
+  **Alarm memory** sensor lists areas and zones reporting memory independently
+  in `aree_in_memoria` and `zone_in_memoria`. The last alarm alone does not count.
+  `memory_reset_all_enabled` shows the global command flag from the last full
+  read (null if unknown or ambiguous). It does not confirm reset permission.
+  The Plus does not report the other fields
   (maintenance, zone/device tamper, ...), so they are not created and the
   matching panel attributes are not shown
 
@@ -409,6 +414,14 @@ or dashboard YAML is required. Reload the dashboard after updating the card.
 
 The dialog shows the estimated exit countdown when available, area-specific alarm
 controls, alarm memory, open zones and excluded zones. The lists are read-only.
+
+**Experimental global reset (SAIG2)**. The extended dialog asks for confirmation
+before calling `byalarm_saig.reset_alarm_memory`. A direct action call skips the
+dialog. The gateway must advertise the command as enabled and report a single
+visible, disarmed area with memory. Other areas may still be affected. The empty
+command value and actual scope are unverified. Only visible memory is checked
+afterwards. Check VIEW if the result is uncertain. No write is retried.
+
 An excluded zone may also be open. Choose **Open native panel** for the
 standard Home Assistant dialog, including history and settings.
 

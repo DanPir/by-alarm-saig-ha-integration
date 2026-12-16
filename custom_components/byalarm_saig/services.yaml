@@ -1,0 +1,7 @@
+reset_alarm_memory:
+  name: Reset alarm memory (experimental)
+  description: Requests a global SAIG2 memory reset. May affect all areas, including hidden ones.
+  target:
+    entity:
+      integration: byalarm_saig
+      domain: alarm_control_panel

@@ -1,5 +1,14 @@
 {
   "exceptions": {
+    "reset_unavailable": {
+      "message": "Azzeramento non disponibile. Controlla stato e permessi."
+    },
+    "reset_rejected": {
+      "message": "Azzeramento rifiutato dal gateway (errore {code})."
+    },
+    "reset_unconfirmed": {
+      "message": "Azzeramento non confermato. Controlla VIEW prima di riprovare."
+    },
     "arm_rejected": {
       "message": "La centrale ha rifiutato l'inserimento (errore 23)."
     },

@@ -73,8 +73,8 @@ The observed SAIG2 discovery advertised `SFE_Cmd_MemResetAll` on
 `SS_SaiPlant_All_Saig2`. Its discovery value was empty before and after
 a manual reset. The earlier diagnostics omitted `enable`. Neither the
 empty value nor the absence of a reported flag establishes the request
-payload, affected areas or authorization. Keep reset controls out of the
-dialog until the operation is verified.
+payload, affected areas or authorization. The experimental dialog now tests a single empty-string request using the
+discovered global target. Hardware validation is pending.
 
 The SystemFunction 1.9.1 changelog (entry 1.4.9) mentions an `enable`
 tag for this command. Earlier diagnostics checked only `enabled` among
@@ -85,8 +85,14 @@ Two successful reads showed `enable_present: true` in both cases.
 Before enabling **System recovery**, `flags.enable` was false with alarm
 memory present. After enabling it, the flag was true and the memory was
 clear. Both variables changed, so the comparison cannot isolate the
-effect of the permission. Recheck with the same memory state across
-profiles before relying on the flag. No reset from HA has been verified.
+effect of the permission.
+
+With **System recovery** enabled, a follow-up session recorded three
+full reads without memory and one with memory. All four reported
+`enable: true`, with no reconnects. With memory present, the earlier
+read without the permission reported false. This supports a link to
+the permission on the tested installation. No reset from HA has been
+verified.
 
 By-alarm Plus Manager manual (English, p. 35) associates **System recovery**
 with clearing alarm memories. In VIEW, a profile with this permission
@@ -113,7 +119,23 @@ descriptors and unrecognized flags count as `unknown`. Compare
 Reconnecting or reloading starts a new sample set. A positive flag alone
 does not validate the reset request or establish its scope.
 
-## M7 — Event log discovery
+### Reset request verification
+
+SystemFunction 1.9.1 mentions MemResetAll only in the changelog.
+AreaAlarmMemoryReset_ActiveScene belongs to a scene activator and cannot
+establish the request format for the plant command.
+
+Verify the target, value encoding, required parameters, affected areas and
+treatment of tamper memories using a documented example or a sanitized
+successful request. Keep credentials, identifiers and raw traces private.
+
+An accepted request alone cannot confirm a reset. Compare a fresh full
+read with the pre-command areas and zones. Missing targets or missing
+state fields leave the outcome unknown. Check AreaStatus and AlarmInfo
+independently. ZoneAlarm describes the last alarm. Avoid automatic retries
+after a timeout because another alarm could have occurred in the meantime.
+
+## M7 - Event log discovery
 
 The same manual describes **View entire log** for keypad access. Whether
 the gateway provides historical events to an authorized client remains

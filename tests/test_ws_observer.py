@@ -119,6 +119,26 @@ class ObservationTests(unittest.IsolatedAsyncioTestCase):
         self.observer.snapshot_received(status(blocks))
         self.assertEqual(self.observer.reset_samples(), {"memory_present": {"unknown": 1}})
 
+    async def test_hypothetical_memory_reset_response_is_not_a_state_change(self):
+        # Offline transport hypothesis only. Discovery's empty value is unverified.
+        writer = Mock(drain=AsyncMock())
+        for msgid, error in enumerate((0, 1), start=1):
+            self.client._writer = writer
+            self.client._closing = False
+            self.client.connected = True
+            self.client._sai_accesscode = Mock(return_value="mock")
+            task = asyncio.create_task(self.client.async_reset_alarm_memory(42))
+            await asyncio.sleep(0)
+            await self.feed({"msgid": str(msgid), "type": "response",
+                             "function": "doaction", "error": error, "result": []})
+            if error:
+                with self.assertRaises(api.ByAlarmError):
+                    await task
+            else:
+                await task
+            self.assertEqual(writer.write.call_count, msgid)
+            self.assertEqual(self.observer.reset_samples(), {})
+
     async def test_timeout_and_late_reply(self):
         self.client._writer = types.SimpleNamespace(write=Mock(), drain=AsyncMock())
         with self.assertRaises(api.ByAlarmConnectionError):
