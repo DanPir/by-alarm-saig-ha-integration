@@ -201,6 +201,7 @@ class TestSensorsSaig2(unittest.TestCase):
                     {"sfetype": "SFE_State_AlarmInfo", "value": "Memory"}]
         ids = setup(status(blocks))
         self.assertTrue(ids["D_area_alarm_memory"].is_on)
+        self.assertIsNone(ids["D_area_alarm_memory"].entity_description.entity_category)
         self.assertFalse(setup(status(plus()))["D_area_alarm_memory"].is_on)
 
     def test_memory_details_follow_current_state(self):

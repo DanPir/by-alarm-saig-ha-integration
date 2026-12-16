@@ -89,7 +89,6 @@ SYSTEM_SENSORS: tuple[SystemSensorDescription, ...] = (
         translation_key="area_alarm_memory",
         name="Allarme in memoria",
         device_class=BinarySensorDeviceClass.PROBLEM,
-        entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=lambda status: status.area_alarm_memory,
     ),
     SystemSensorDescription(
