@@ -78,9 +78,15 @@ payload, affected areas or authorization.
 The first HA request with an empty string returned error 11
 (`IP_CONNECTOR_ERR_ELEMENT_VALUE`). The subsequent diagnostics still
 showed area and zone memory, with `enable` true in four full reads.
-The second experiment changes only the value to the string `"True"`,
-using a boolean encoding seen in gateway states. This is a hypothesis,
-not a documented command value. No fallback write is sent.
+The second experiment used the string `"True"`. The next snapshot still
+showed memory, but it did not record the request or its response.
+
+The third experiment uses `"Execute"` on the same global target.
+SystemFunction 1.9.1 specifies this value for the distinct scene command
+`SFE_Cmd_AreaAlarmMemoryReset_ActiveScene`. Its use for MemResetAll is
+unverified. Working SAIG2 Insert requests target an area using `idsf`;
+their value contains mode and options, with no embedded area ID.
+No fallback write is sent.
 
 The SystemFunction 1.9.1 changelog (entry 1.4.9) mentions an `enable`
 tag for this command. Earlier diagnostics checked only `enabled` among

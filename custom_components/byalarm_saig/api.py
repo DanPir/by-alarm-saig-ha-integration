@@ -1058,11 +1058,11 @@ class ByAlarmClient:
         )
 
     async def async_reset_alarm_memory(self, target: int) -> None:
-        # Empty discovery value rejected (11). Test the gateway's string boolean once.
+        # Experimental: Execute is documented for ActiveScene, not MemResetAll.
         if not self.connected:
             raise ByAlarmConnectionError("Gateway disconnected")
         reply = await self._send_and_wait(
-            "doaction", args=[{"idsf": target, "sfetype": "SFE_Cmd_MemResetAll", "value": "True"}],
+            "doaction", args=[{"idsf": target, "sfetype": "SFE_Cmd_MemResetAll", "value": "Execute"}],
             params=[{"accesscode": self._sai_accesscode()}],
         )
         if reply.get("type") != "response" or reply.get("function") != "doaction":
