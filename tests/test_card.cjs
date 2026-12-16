@@ -497,3 +497,21 @@ test("exclusions require explicit approval of the latest preview, including for 
   assert.equal(await review("armed_night", () => "exclude"), false);
   assert.equal(await review("armed_night", () => false), false);
 });
+
+test("closing one approved zone keeps consent for the remaining zone", async () => {
+  const attributes = {
+    partial_mode_mapping: { ParA: "armed_night" },
+    zone_aperte_per_parziale: { ParA: ["Door", "Window"] },
+    exclusion_confirmations: { ParA: "scope.door.window" },
+  };
+  let prompts = 0;
+  const decision = await context.confirmPartialAttempt(
+    () => ({ state: "disarmed", attributes }), "armed_night", () => {
+      prompts++;
+      attributes.zone_aperte_per_parziale.ParA = ["Window"];
+      attributes.exclusion_confirmations.ParA = "scope.window";
+      return "exclude";
+    });
+  assert.equal(prompts, 1);
+  assert.equal(decision.confirmation, "scope.window");
+});

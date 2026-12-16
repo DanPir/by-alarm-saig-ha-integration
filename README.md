@@ -534,9 +534,10 @@ may remain invisible until the next successful activation.
 In the extended dialog, standard and immediate partial arming check only
 open zones observed in that partial. An empty list skips the prompt. An
 unknown profile falls back to all open zones. While the dialog is open, HA
-continues receiving live updates. At confirmation, a changed nonempty list
-requires a new decision. If all relevant zones have cleared, no second
-prompt is needed. The panel attribute `zone_aperte_per_parziale` lists
+continues receiving live updates. Only newly opened zones relevant to the selected
+partial require another decision. A PIR outside the learned partial can
+open or close without invalidating confirmation. If all relevant zones
+clear, the command goes out without requesting exclusions. The panel attribute `zone_aperte_per_parziale` lists
 open candidates by learned partial. The compact card, general badges and
 standard HA arming actions remain unchanged.
 
@@ -559,8 +560,8 @@ excluded such a PIR even though PAR A armed successfully without that
 exclusion in Home Assistant.
 
 Home Assistant rechecks the preview, permissions and panel state against
-a fresh snapshot before sending the exclusion request. If they change,
-review the zones again. This narrows the timing window but cannot eliminate
+a fresh snapshot before sending the exclusion request. New relevant openings or changes
+to permissions or zone configuration invalidate the request. This narrows the timing window but cannot eliminate
 it. **After arming, check the purple Excluded zones badge and the zone
 names in the extended dialog.** They reflect exclusions reported by the
 panel, which may arrive after the arming response. If the badge is hidden

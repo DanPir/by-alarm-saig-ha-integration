@@ -524,7 +524,7 @@ async function confirmPartialAttempt(getPanel, state, ask) {
   const partial = state === "armed_away" ? "Tot" :
     partialKeys.find(key => panel.attributes.partial_mode_mapping?.[key] === state);
   if (!partial || panel.state !== "disarmed") return true;
-  let approved, choice;
+  let approved, choice, approvedToken;
   while (true) {
     const current = getPanel();
     if (current?.state !== "disarmed" || (partial !== "Tot" && current.attributes.partial_mode_mapping?.[partial] !== state))
@@ -537,12 +537,17 @@ async function confirmPartialAttempt(getPanel, state, ask) {
     if (!Array.isArray(opened) || !opened.length) return true;
     const names = [...opened].sort();
     const preview = JSON.stringify([names, token]);
-    if (preview === approved) {
+    const [scope, ...markers] = (token || "").split(".");
+    const [oldScope, ...previous] = (approvedToken || "").split(".");
+    const onlyClosures = scope && scope === oldScope && markers.length > 0 &&
+      markers.length < previous.length && markers.every(marker => previous.includes(marker));
+    if (preview === approved || onlyClosures) {
       return choice === "exclude" ? { mode: partial, confirmation: token } : true;
     }
     choice = await ask(names, partial, !!token);
     if (!choice || (choice === "exclude" && !token)) return false;
     approved = preview;
+    approvedToken = token;
   }
 }
 

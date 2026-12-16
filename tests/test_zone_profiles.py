@@ -33,7 +33,7 @@ class ProfileTests(unittest.TestCase):
         return coord, panel, panel.extra_state_attributes["exclusion_confirmations"]["ParA"]
 
     def test_exclusion_requires_unchanged_review(self):
-        for change in ("permission", "immediate", "zone", "other", "armed", "failed", "stale"):
+        for change in ("permission", "immediate", "layout", "armed", "failed", "stale"):
             with self.subTest(change=change):
                 coord, panel, token = self.exclusion_panel()
                 async def refresh():
@@ -43,8 +43,8 @@ class ProfileTests(unittest.TestCase):
                         descriptor["inhibitZonesAllowed"] = False
                     elif change == "immediate":
                         descriptor["specialAllowed"] = False
-                    elif change in ("zone", "other"):
-                        data.zones[int(change == "other")].opened = False
+                    elif change == "layout":
+                        data.zones[1].idsf = 81
                     elif change == "armed":
                         data.areas[0].insert = "Tot"
                     elif change == "failed":
@@ -53,6 +53,36 @@ class ProfileTests(unittest.TestCase):
                 with self.assertRaises(HomeAssistantError):
                     asyncio.run(panel.async_arm_with_exclusions("ParA", True, "old" if change == "stale" else token))
                 coord.async_arm.assert_not_awaited()
+
+    def test_irrelevant_pir_does_not_invalidate_confirmation(self):
+        for opened in (True, False):
+            coord, panel, token = self.exclusion_panel()
+            coord.data.zones[1].opened = not opened
+            self.assertEqual(panel._exclusion_confirmations()["ParA"], token)
+            coord.async_refresh = AsyncMock(side_effect=lambda: setattr(coord.data.zones[1], "opened", opened))
+            asyncio.run(panel.async_arm_with_exclusions("ParA", False, token))
+            coord.async_arm.assert_awaited_once_with("ParA", 10, special=False, inhibit=True)
+
+    def test_last_relevant_zone_closes_while_pir_stays_open(self):
+        coord, panel, token = self.exclusion_panel()
+        coord.async_refresh = AsyncMock(side_effect=lambda: setattr(coord.data.zones[0], "opened", False))
+        asyncio.run(panel.async_arm_with_exclusions("ParA", True, token))
+        coord.async_arm.assert_awaited_once_with("ParA", 10, special=True, inhibit=False)
+
+    def test_only_new_relevant_openings_require_review(self):
+        for opening in (True, False):
+            coord, panel, _ = self.exclusion_panel()
+            self.profiles.observe(sample(armed=(True, True)))
+            coord.data.zones[1].opened = not opening
+            token = panel._exclusion_confirmations()["ParA"]
+            coord.async_refresh = AsyncMock(side_effect=lambda: setattr(coord.data.zones[1], "opened", opening))
+            if opening:
+                with self.assertRaises(HomeAssistantError):
+                    asyncio.run(panel.async_arm_with_exclusions("ParA", False, token))
+                coord.async_arm.assert_not_awaited()
+            else:
+                asyncio.run(panel.async_arm_with_exclusions("ParA", False, token))
+                coord.async_arm.assert_awaited_once_with("ParA", 10, special=False, inhibit=True)
 
     def test_inhibition_is_explicit_and_never_retried(self):
         for immediate in (False, True):

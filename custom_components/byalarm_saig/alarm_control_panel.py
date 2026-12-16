@@ -258,7 +258,12 @@ class ByAlarmPanel(CoordinatorEntity[ByAlarmCoordinator], AlarmControlPanelEntit
         return attrs
 
     def _exclusion_confirmations(self) -> dict[str, str]:
-        """Bind the preview to all open zones, including those outside the partial."""
+        """Expose a preview only for modes with relevant open zones."""
+        return {mode: preview for mode, preview in self._exclusion_previews().items()
+                if "." in preview}
+
+    def _exclusion_previews(self) -> dict[str, str]:
+        """Keep layout checks separate from the open subset of each mode."""
         area = self._area()
         status = self.coordinator.data
         if (not self.coordinator.last_update_success or not status or not status.saig2
@@ -270,39 +275,49 @@ class ByAlarmPanel(CoordinatorEntity[ByAlarmCoordinator], AlarmControlPanelEntit
         zones = [z for z in status.zones if z.zone_id in area.zone_ids]
         if (sorted(z.zone_id for z in zones) != sorted(area.zone_ids)
                 or len(set(area.zone_ids)) != len(area.zone_ids)
-                or any(not z.opening_known or not z.exclusion_known or type(z.idsf) is not int
-                       for z in zones)):
+                or any(type(z.idsf) is not int for z in zones)
+                or len({z.idsf for z in zones}) != len(zones)):
             return {}
-        active = {z.idsf for z in zones if z.opened and not z.excluded}
-        if not active:
-            return {}
-        snapshot = sorted((z.zone_id, z.idsf, z.name, z.opened, z.excluded) for z in zones)
+        layout = sorted((z.zone_id, z.idsf, z.name) for z in zones)
         result = {}
         for mode in INSERT_MODES:
             descriptor = area.insert_modes.get(mode, {})
             if parse_gateway_bool(descriptor.get("inhibitZonesAllowed")) is not True:
                 continue
-            relevant = self._relevant_activity(mode, active)
-            if relevant:
-                payload = [area.idsf, mode, self._partials.get(mode), snapshot, sorted(relevant)]
-                result[mode] = hashlib.sha256(json.dumps(payload).encode()).hexdigest()
+            members = self._relevant_activity(mode, {z.idsf for z in zones})
+            relevant = [z for z in zones if z.idsf in members]
+            if not relevant or any(not z.opening_known or not z.exclusion_known for z in relevant):
+                continue
+            payload = [area.idsf, mode, self._partials.get(mode), layout,
+                       sorted((z.idsf, z.excluded) for z in relevant)]
+            scope = hashlib.sha256(json.dumps(payload).encode()).hexdigest()
+            # Stable per-zone markers distinguish equal names and allow closures
+            # without approving a different sensor that just opened.
+            opened = sorted(hashlib.sha256(f"{scope}:{z.idsf}".encode()).hexdigest()[:24]
+                            for z in relevant if z.opened and not z.excluded)
+            result[mode] = ".".join([scope, *opened])
         return result
 
     async def async_arm_with_exclusions(self, mode: str, immediate: bool, confirmation: str) -> None:
         """One explicit, area-wide request. Never silently retry a refusal."""
-        def valid():
-            return (bool(confirmation) and self._entry.options.get(CONF_EXTENDED_DIALOG) is True
-                    and self._exclusion_confirmations().get(mode) == confirmation
-                    and (not immediate or mode in self._immediate_modes()))
+        def preview():
+            if (self._entry.options.get(CONF_EXTENDED_DIALOG) is not True
+                    or (immediate and mode not in self._immediate_modes())):
+                return None
+            return self._exclusion_previews().get(mode)
 
-        if not valid():
+        if not confirmation or "." not in confirmation or preview() != confirmation:
             raise HomeAssistantError("Exclusion preview expired or unavailable. Review the zones again.")
         await self.coordinator.async_refresh()
-        if not valid():
+        current = preview()
+        scope, *approved = confirmation.split(".")
+        fresh_scope, *opened = (current or "").split(".")
+        if fresh_scope != scope or not set(opened).issubset(approved):
             raise HomeAssistantError("Zone state or permissions changed. Review the zones again.")
+        inhibit = bool(opened)
         await self._run_command(
-            mode, self.coordinator.async_arm(mode, self._area_idsf, special=immediate, inhibit=True),
-            immediate=immediate, inhibit=True,
+            mode, self.coordinator.async_arm(mode, self._area_idsf, special=immediate, inhibit=inhibit),
+            immediate=immediate, inhibit=inhibit,
         )
 
     def _immediate_modes(self) -> list[str]:
