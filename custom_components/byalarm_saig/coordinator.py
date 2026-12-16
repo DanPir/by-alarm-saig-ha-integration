@@ -178,7 +178,6 @@ class ByAlarmCoordinator(DataUpdateCoordinator[SystemStatus]):
 
     async def _async_update_data(self) -> SystemStatus:
         try:
-            merges = self.ws_observer.live_counts["snapshot_merges"]
             status = await self._read_snapshot()
             session = getattr(self.client, "ws_sessions", None)
             changed = session is not None and self._published_session not in (None, session)
@@ -190,8 +189,7 @@ class ByAlarmCoordinator(DataUpdateCoordinator[SystemStatus]):
                     self.client.ws_counts["recovered_snapshots"] += 1
             self.ws_observer.live_enabled = self.client.push_enabled and status.saig2
             self._published_session = session
-            mixed = self.ws_observer.live_counts["snapshot_merges"] != merges
-            self.ws_observer.snapshot_received(None if mixed else status)
+            self.ws_observer.snapshot_received()
             return status
         except ByAlarmAuthError as err:
             # il gateway rifiuta le credenziali salvate (es. password del

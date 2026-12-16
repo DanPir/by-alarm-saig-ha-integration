@@ -300,6 +300,11 @@ class ByAlarmPanel(CoordinatorEntity[ByAlarmCoordinator], AlarmControlPanelEntit
             translation_placeholders={"zones": ", ".join(names)} if names else {},
         )
 
+    @staticmethod
+    def _has_reset_status(area: AreaStatus) -> bool:
+        raw = area.raw_area_status
+        return isinstance(raw, str) and raw.strip().startswith("[") and raw.strip().endswith("]")
+
     def _reset_blocker(self) -> str | None:
         status = self.coordinator.data
         if not self.coordinator.last_update_success or not status or not status.saig2:
@@ -309,7 +314,7 @@ class ByAlarmPanel(CoordinatorEntity[ByAlarmCoordinator], AlarmControlPanelEntit
         if not status.area_alarm_memory:
             return "no_memory"
         area = status.areas[0]
-        if area.idsf != self._area_idsf or not area.raw_area_status or not area.raw_insert_state:
+        if area.idsf != self._area_idsf or not self._has_reset_status(area) or not area.raw_insert_state:
             return "status"
         if self._pending or area.exit_time or area.raw_insert_state != "Dis":
             return "not_disarmed"
@@ -357,9 +362,12 @@ class ByAlarmPanel(CoordinatorEntity[ByAlarmCoordinator], AlarmControlPanelEntit
                 await coord.async_refresh()
                 data = coord.data
                 if (coord.last_update_success and data and data.saig2 and len(data.areas) == 1
-                        and data.areas[0].idsf == self._area_idsf and data.areas[0].raw_area_status
+                        and data.areas[0].idsf == self._area_idsf and self._has_reset_status(data.areas[0])
+                        and data.areas[0].raw_insert_state == "Dis" and not data.areas[0].exit_time
+                        and data.memory_reset_target == target[0]
                         and data.areas[0].logical_area_id == target[1]
                         and not data.area_alarm_memory and not data.area_alarm
+                        and not any(z.alarm_info == "Alarm" for z in data.zones)
                         and zones <= {z.idsf for z in data.zones if z.alarm_info == "Idle"}):
                     return
             raise HomeAssistantError(translation_domain=DOMAIN, translation_key="reset_unconfirmed")

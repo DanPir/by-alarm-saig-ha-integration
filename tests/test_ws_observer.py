@@ -70,23 +70,18 @@ class ObservationTests(unittest.IsolatedAsyncioTestCase):
         coord.data = self.client._parse_sai_discovery(blocks)
         report = await export(hass, entry)
         self.assertNotIn("private-canary", json.dumps(report))
-        metadata = report["alarm_memory"].pop("command_metadata")
-        self.assertEqual(set(metadata), {"SFE_Cmd_MuteAll", "SFE_Cmd_MemResetAll"})
-        self.assertEqual(metadata["SFE_Cmd_MemResetAll"][0]["other_fields_by_type"], {"str": 1})
         self.assertEqual(report["alarm_memory"], {
             "last_reset_request": None, "areas_with_logical_id": 0,
             "last_update_success": True, "areas_with_memory": 1, "zones_with_memory": 1,
             "areas_with_last_alarm": 1,
-            "reset_enable_samples": {},
-            "reset_all_descriptors": [{"value_kind": "string", "flags": {"allowed": False},
-                                       "enable_present": False}],
+            "reset_all_enabled": None,
         })
         blocks[0]["elements"].pop()
         blocks[1]["elements"][0]["value"] = "[]"
         blocks[2]["elements"][1]["value"] = "Idle"
         coord.data = self.client._parse_sai_discovery(blocks)
         summary = (await export(hass, entry))["alarm_memory"]
-        self.assertEqual(summary["reset_all_descriptors"], [])
+        self.assertIsNone(summary["reset_all_enabled"])
         self.assertEqual(summary["zones_with_memory"], 0)
         self.assertEqual(summary["areas_with_memory"], 0)
         self.assertEqual(summary["areas_with_last_alarm"], 1)
@@ -94,49 +89,13 @@ class ObservationTests(unittest.IsolatedAsyncioTestCase):
     def test_reset_enable_distinguishes_absent_false_and_unrecognized(self):
         for value, expected in ((False, False), ("True", True), ("False", False),
                                 (True, True), ("private-canary", None), (None, None)):
-            descriptor = api._memory_reset_descriptor({"enable": value, "value": ""})
-            self.assertTrue(descriptor["enable_present"])
-            self.assertEqual(descriptor["flags"], {} if expected is None else {"enable": expected})
-            self.assertNotIn("private-canary", json.dumps(descriptor))
-
-    def test_reset_samples_separate_sessions_and_unknown_flags(self):
-        from test_panels import area, zone, status
-
-        descriptor = {"sfetype": "SFE_Cmd_MemResetAll", "enable": True}
-        plant = {"sstype": "SS_SaiPlant_All_Saig2", "elements": [descriptor]}
-        blocks = [plant, area(10, "A", "Dis", "[1]"), zone(20, 1, "private-canary")]
-        self.observer.snapshot_received(status(blocks))
-        blocks[-1] = zone(20, 1, "private-canary", alarm_info="Memory")
-        self.observer.snapshot_received(status(blocks))
-        descriptor["enable"] = False
-        self.observer.snapshot_received(status(blocks))
-        del descriptor["enable"]
-        self.observer.snapshot_received(status(blocks))
-        self.observer.snapshot_received(status([plant]))
-        self.assertEqual(self.observer.reset_samples(), {
-            "no_memory_reported": {"true": 1},
-            "memory_present": {"true": 1, "false": 1, "unknown": 1},
-            "incomplete": {"unknown": 1},
-        })
-        self.client.ws_sessions += 1
-        self.assertEqual(self.observer.reset_samples(), {})
-        self.observer.snapshot_received(status(blocks))
-        self.assertEqual(self.observer.reset_samples(), {"memory_present": {"unknown": 1}})
-
-    def test_metadata_filters_keys_values_and_duplicates(self):
-        element = {"sfetype": "SFE_Cmd_Insert", "allowedValues": '["Tot","private-canary","Dis"]',
-                   "value": '{"accesscode":"private-canary"}', "private-canary": 123456,
-                   "params": {"private-canary": "private-canary"}, "idsf": 123456}
-        data = self.client._parse_sai_discovery([
-            {"sstype": "SS_Area_Saig2", "elements": [element, element]},
-            {"sstype": "SS_SaiPlant_All_Saig2", "elements": [{"sfetype": "SFE_Cmd_private-canary"}]},
-        ])
-        self.assertNotIn("private-canary", json.dumps(data.command_metadata))
-        self.assertNotIn("123456", json.dumps(data.command_metadata))
-        shape, = data.command_metadata["SFE_Cmd_Insert"]
-        self.assertEqual(shape["fields"]["allowedvalues"], {
-            "kind": "json_list", "count": 3, "known_tokens": ["Dis", "Tot"]})
-        self.assertEqual(shape["fields"]["value"], {"kind": "json_dict", "count": 1})
+            element = {"sfetype": "SFE_Cmd_MemResetAll", "enable": value}
+            plant = {"sstype": "SS_SaiPlant_All_Saig2", "idsf": 42, "elements": [element]}
+            data = self.client._parse_sai_discovery([plant])
+            self.assertIs(data.memory_reset_all_enabled, expected)
+            duplicate = self.client._parse_sai_discovery([plant, plant])
+            self.assertIsNone(duplicate.memory_reset_target)
+            self.assertIsNone(duplicate.memory_reset_all_enabled)
 
     async def test_reset_request_uses_serialized_area_list_once(self):
         self.client.connected = True
@@ -168,7 +127,6 @@ class ObservationTests(unittest.IsolatedAsyncioTestCase):
             else:
                 await task
             self.assertEqual(writer.write.call_count, msgid)
-            self.assertEqual(self.observer.reset_samples(), {})
 
     async def test_timeout_and_late_reply(self):
         self.client._writer = types.SimpleNamespace(write=Mock(), drain=AsyncMock())

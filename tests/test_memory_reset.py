@@ -39,8 +39,8 @@ class ResetTests(unittest.TestCase):
 
     def test_blocker_matches_service_guard(self):
         for reason, change in (
-            ("disabled", lambda s: s.memory_reset_descriptors[0]["flags"].update(enable=False)),
-            ("unknown_command", lambda s: s.memory_reset_descriptors.clear()),
+            ("disabled", lambda s: setattr(s, "memory_reset_all_enabled", False)),
+            ("unknown_command", lambda s: setattr(s, "memory_reset_all_enabled", None)),
             ("unknown_command", lambda s: setattr(s, "memory_reset_target", None)),
             ("status", lambda s: setattr(s.areas[0], "raw_area_status", None)),
             ("active_alarm", lambda s: setattr(s.zones[0], "alarm_info", "Alarm")),
@@ -102,6 +102,25 @@ class ResetTests(unittest.TestCase):
             asyncio.run(self.panel.async_reset_alarm_memory())
         self.assertEqual(err.exception.translation_key, "reset_unconfirmed")
         self.send.assert_awaited_once()
+
+    def test_ack_alone_cannot_confirm_incomplete_or_changed_area(self):
+        incomplete = snapshot(False)
+        incomplete.areas[0].raw_area_status = "unknown"
+        changed = snapshot(False)
+        changed.memory_reset_target = 99
+        missing = snapshot(False)
+        missing.areas[0].raw_insert_state = None
+        self.refreshes(snapshot(), incomplete, changed, missing)
+        with patch("asyncio.sleep", new_callable=AsyncMock), self.assertRaises(HomeAssistantError) as err:
+            asyncio.run(self.panel.async_reset_alarm_memory())
+        self.assertEqual(err.exception.translation_key, "reset_unconfirmed")
+        self.send.assert_awaited_once_with(42, 7)
+
+    def test_invalid_area_ids_are_not_usable(self):
+        for value in (None, False, 0, -1, "1.5", "1e2", "9" * 5000, [], {}):
+            block = area(10, "A", "Dis", "[1]")
+            block["elements"].append({"sfetype": "SFE_State_AreaId", "value": value})
+            self.assertIsNone(status([block]).areas[0].logical_area_id)
 
 
 if __name__ == "__main__":

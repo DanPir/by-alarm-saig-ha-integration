@@ -257,10 +257,8 @@ class LiveTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result.zones[0].opened)
         self.assertEqual(result.zones[0].name, "Renamed")
         self.assertEqual(result.areas[0].insert, "ParA")
-        self.assertEqual(self.co.ws_observer.reset_samples(), {})
         self.client.async_get_status = AsyncMock(return_value=snapshot())
         self.assertFalse((await self.co._async_update_data()).zones[0].opened)
-        self.assertEqual(self.co.ws_observer.reset_samples(), {"no_memory_reported": {"unknown": 1}})
 
     async def test_registration_race(self):
         for outcome in ("rejected", "accepted"):

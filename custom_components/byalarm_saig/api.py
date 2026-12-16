@@ -182,75 +182,17 @@ class SystemStatus:
     devices: list = field(default_factory=list)
     lines: list = field(default_factory=list)  # linee di attivazione (By-alarm Plus)
     communicator_batteries: dict[int, int | None] = field(default_factory=dict)
-    memory_reset_descriptors: list[dict] = field(default_factory=list)
-    command_metadata: dict[str, list[dict]] = field(default_factory=dict)
     memory_reset_target: int | None = None
-
-    @property
-    def memory_reset_all_enabled(self) -> bool | None:
-        """Last observed global command flag, independent of alarm state."""
-        if len(self.memory_reset_descriptors) != 1:
-            return None
-        return self.memory_reset_descriptors[0]["flags"].get("enable")
+    memory_reset_all_enabled: bool | None = None
 
 
-_COMMAND_FIELDS = {
-    "type", "datatype", "valuetype", "format", "schema", "params", "parameters",
-    "values", "allowedvalues", "availablevalues", "possiblevalues", "validvalues",
-    "enum", "options", "range", "min", "max", "step", "default", "constraints",
-    "access", "permissions", "mode", "enable", "enabled", "allowed", "writable",
-    "readonly", "authorized", "value", "areaid", "areas", "idsf",
-}
-_PUBLIC_TOKENS = {
-    "MemResetAll", "MemReset", "Reset", "ResetAll", "Execute", "True", "False",
-    "On", "Off", "Dis", "Tot", "ParA", "ParB", "ParC", "ParD", "MuteAll",
-    "string", "integer", "boolean", "number", "array", "object", "enum", "json",
-}
-
-
-def _command_metadata(element: dict) -> dict:
-    """Keep protocol field shapes and known literals, never arbitrary keys or values."""
-    fields = {}
-    unknown = Counter()
-    for key, value in element.items():
-        if key == "sfetype":
-            continue
-        name = key.lower().replace("_", "").replace("-", "")
-        kind = type(value).__name__ if value is not None else "null"
-        if name not in _COMMAND_FIELDS:
-            unknown[kind] += 1
-            continue
-        if isinstance(value, str) and len(value) <= 4096 and value.lstrip().startswith(("[", "{")):
-            try:
-                value = json.loads(value)
-                kind = "json_" + type(value).__name__
-            except (ValueError, RecursionError):
-                pass
-        detail = {"kind": kind}
-        if isinstance(value, (list, dict)):
-            detail["count"] = len(value)
-        items = value if isinstance(value, list) else [value]
-        tokens = sorted({item for item in items if isinstance(item, str) and item in _PUBLIC_TOKENS})
-        if tokens:
-            detail["known_tokens"] = tokens
-        fields[name] = detail
-    return {"fields": fields, "other_fields_by_type": dict(unknown)}
-
-
-def _memory_reset_descriptor(element: dict) -> dict:
-    """Keep only structural hints. Discovery does not grant write access."""
-    value = element.get("value")
-    kind = type(value).__name__ if value is not None else "null"
-    if "value" not in element:
-        kind = "missing"
-    elif isinstance(value, str):
-        kind = "empty_string" if not value.strip() else "string"
-    flags = {}
-    for key in ("enable", "enabled", "allowed", "writable", "readOnly", "authorized"):
-        flag = parse_gateway_bool(element.get(key))
-        if flag is not None:
-            flags[key] = flag
-    return {"value_kind": kind, "flags": flags, "enable_present": "enable" in element}
+def _logical_area_id(value: object) -> int | None:
+    if type(value) not in (str, int):
+        return None
+    text = str(value)
+    if not (1 <= len(text) <= 10 and text.isascii() and text.isdecimal()):
+        return None
+    return int(text) or None
 
 
 def _battery_percentage(value: object) -> int | None:
@@ -978,32 +920,28 @@ class ByAlarmClient:
             device_tamper_alarm=False, device_tamper_alarm_memory=False,
         )
 
+        reset_seen = False
         for block in blocks:
             sstype = block.get("sstype")
             elements = block.get("elements", [])
-            if sstype in ("SS_SaiPlant_All_Saig2", "SS_Area_Saig2", "SS_Zone"):
-                for element in elements or ():
-                    cmd = element.get("sfetype") if isinstance(element, dict) else None
-                    if cmd in ("SFE_Cmd_MemResetAll", "SFE_Cmd_MuteAll", "SFE_Cmd_Insert", "SFE_Cmd_Inclusion"):
-                        shapes = status.command_metadata.setdefault(cmd, [])
-                        if len(shapes) < 8 and (shape := _command_metadata(element)) not in shapes:
-                            shapes.append(shape)
-
             # By-alarm Plus: il gateway usa "SS_SaiPlant_All_Saig2" e "SS_Area_Saig2" al posto di
             # "SS_Service_Saig" e "SS_Area". SS_SaiPlant_All_Saig2 contiene solo comandi (MuteAll,
             # MemResetAll): gli stati generali stanno in ControlUnitAnomalies, Keyboard ed Expansion.
             if sstype == "SS_SaiPlant_All_Saig2":
                 status.saig2 = True
-                target = block.get("idsf")
-                if type(target) is int and target > 0 and any(
-                    isinstance(e, dict) and e.get("sfetype") == "SFE_Cmd_MemResetAll"
-                    for e in elements or ()
-                ):
-                    status.memory_reset_target = target
-                status.memory_reset_descriptors.extend(
-                    _memory_reset_descriptor(e) for e in elements or ()
-                    if isinstance(e, dict) and e.get("sfetype") == "SFE_Cmd_MemResetAll"
-                )
+                for element in elements or ():
+                    if not isinstance(element, dict) or element.get("sfetype") != "SFE_Cmd_MemResetAll":
+                        continue
+                    # Duplicate descriptors make the target ambiguous.
+                    if reset_seen:
+                        status.memory_reset_target = None
+                        status.memory_reset_all_enabled = None
+                        break
+                    reset_seen = True
+                    target = block.get("idsf")
+                    if type(target) is int and target > 0:
+                        status.memory_reset_target = target
+                    status.memory_reset_all_enabled = parse_gateway_bool(element.get("enable"))
 
             elif sstype == "SS_SaiPlant_ControlUnitAnomalies":
                 status.saig2 = True
@@ -1073,9 +1011,7 @@ class ByAlarmClient:
                     status=get_elem(elements, "SFE_State_Status") or raw_area_status or "",
                     raw_insert_state=raw_insert_state,
                     raw_area_status=raw_area_status,
-                    logical_area_id=(int(logical_id) if type(logical_id) in (str, int)
-                                     and 0 < len(str(logical_id)) <= 10 and str(logical_id).isascii()
-                                     and str(logical_id).isdecimal() and int(logical_id) > 0 else None),
+                    logical_area_id=_logical_area_id(logical_id),
                     zone_alarms=zone_alarms,
                     zone_ids=zone_ids,
                     alarm=sstype == "SS_Area_Saig2" and _saig2_area_alarm(area_states, zone_alarms, insert),

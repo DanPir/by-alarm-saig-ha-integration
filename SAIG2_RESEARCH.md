@@ -67,118 +67,23 @@ Keep communicator readings, panel battery faults and the aggregate
 SomeDeviceBatteryLow indication distinct. A general fault indication
 does not identify a specific device or provide a battery percentage.
 
-## M5 — Alarm memory
+## M5 - Alarm memory
 
-A successful VIEW doaction used the global plant target and a string
-containing a serialized array of one integer matching SFE_State_AreaId.
-The gateway returned error 0. HA now uses the discovered logical ID and
-checks it again before sending. The owner confirmed a successful reset from HA on a
-single-area installation. Multi-area scope remains unverified.
-No original frames or credentials are stored here.
+Verified on a single-area SAIG2 installation with VIEW and Home Assistant.
+Discovery advertises `SFE_Cmd_MemResetAll` on `SS_SaiPlant_All_Saig2`.
+The target is the plant function ID. The value is a JSON string containing
+an array of one integer from `SFE_State_AreaId`. Never derive it from the
+area function ID or a zone number. Multi-area scope remains unverified.
 
-The observed SAIG2 discovery advertised `SFE_Cmd_MemResetAll` on
-`SS_SaiPlant_All_Saig2`. Its discovery value was empty before and after
-a manual reset. The earlier diagnostics omitted `enable`. Neither the
-empty value nor the absence of a reported flag establishes the request
-payload, affected areas or authorization.
+The observed `enable` flag followed the System recovery permission and
+remained true after clearing memory. HA checks the flag and refreshes the
+target before sending one request. Acknowledgement alone does not confirm
+success. In the hardware test, area and zone memory and the last alarm list
+all cleared. Live updates can arrive in any order. ZoneAlarm alone is
+historical and does not indicate current memory.
 
-The first HA request with an empty string returned error 11
-(`IP_CONNECTOR_ERR_ELEMENT_VALUE`). The subsequent diagnostics still
-showed area and zone memory, with `enable` true in four full reads.
-The second experiment used the string `"True"`. The next snapshot still
-showed memory, but it did not record the request or its response.
-
-The third experiment uses `"Execute"` on the same global target.
-SystemFunction 1.9.1 specifies this value for the distinct scene command
-`SFE_Cmd_AreaAlarmMemoryReset_ActiveScene`. Its use for MemResetAll is
-unverified. Working SAIG2 Insert requests target an area using `idsf`;
-their value contains mode and options, with no embedded area ID.
-No fallback write is sent.
-
-The test reported after the Execute change again showed error 11 in the
-dialog. The diagnostics from that build did not identify the attempted
-value. The global discovery value is unrelated to the outgoing value.
-New diagnostics include the last request variant and transport outcome
-since integration setup. An acknowledgement does not prove memory cleared.
-The count of areas reporting a numeric AreaId does not establish that
-MemResetAll accepts an area identifier.
-
-The fourth experiment sends the string `"MemResetAll"` once on confirmation,
-following the command suffix convention of older SAIG commands. The SAIG2
-format remains unverified. Discovery alone never triggers a reset.
-
-Export diagnostics after the attempt and before reloading. Compare
-`data.alarm_memory.last_reset_request` with `command_metadata` and the
-current memory counts. Metadata summarizes up to eight distinct shapes
-per command for MemResetAll, MuteAll, Insert and Inclusion. Only known
-protocol literals are retained. Other fields are counted by type.
-Missing tokens do not rule out other accepted values.
-
-The fourth hardware test confirmed the outgoing variant `MemResetAll`
-and gateway rejection with error 11. Memory remained present. All four
-command descriptors exposed only a boolean `enable` and a string `value`
-besides `sfetype`, with no additional fields or enumeration. This describes
-discovery only. A string could also contain serialized JSON, as Insert does.
-The presence of a logical AreaId does not distinguish these formats.
-
-The SystemFunction 1.9.1 changelog (entry 1.4.9) mentions an `enable`
-tag for this command. Earlier diagnostics checked only `enabled` among
-these two spellings. Check `enable_present` alongside `flags.enable` to
-distinguish a missing field from an unrecognized value.
-
-Two successful reads showed `enable_present: true` in both cases.
-Before enabling **System recovery**, `flags.enable` was false with alarm
-memory present. After enabling it, the flag was true and the memory was
-clear. Both variables changed, so the comparison cannot isolate the
-effect of the permission.
-
-With **System recovery** enabled, a follow-up session recorded three
-full reads without memory and one with memory. All four reported
-`enable: true`, with no reconnects. With memory present, the earlier
-read without the permission reported false. This supports a link to
-the permission on the tested installation. No reset from HA has been
-verified.
-
-By-alarm Plus Manager manual (English, p. 35) associates **System recovery**
-with clearing alarm memories. In VIEW, a profile with this permission
-succeeded and one without it failed. Other permissions also differed.
-The test does not establish that this permission alone is sufficient.
-
-After a manual reset in VIEW, the area memory, zone memory and last alarm
-counts all returned to zero. Push counters increased for AreaStatus,
-AlarmInfo and ZoneAlarm without another Insert event. These counters do
-not reveal the order of delivery or the command sent by VIEW.
-
-The downloaded `data.alarm_memory` summary separates current area and
-zone memory from areas listing a previous alarm. Compare fresh snapshots
-before and after a normal reset in VIEW. No names, identifiers or raw
-command values are included. An empty `reset_all_descriptors` list means
-that discovery did not advertise the command in the global block.
-Missing flags give no information about authorization.
-
-For comparison within one session, `data.alarm_memory.reset_enable_samples`
-counts successful full reads by memory state and observed `enable` value.
-Reads merged with concurrent push updates are skipped. Missing or ambiguous
-descriptors and unrecognized flags count as `unknown`. Compare
-`memory_present` and `no_memory_reported` with unchanged permissions.
-Reconnecting or reloading starts a new sample set. A positive flag alone
-does not validate the reset request or establish its scope.
-
-### Reset request verification
-
-SystemFunction 1.9.1 mentions MemResetAll only in the changelog.
-AreaAlarmMemoryReset_ActiveScene belongs to a scene activator and cannot
-establish the request format for the plant command.
-
-Verify the target, value encoding, required parameters, affected areas and
-treatment of tamper memories using a documented example or a sanitized
-successful request. Keep credentials, identifiers and raw traces private.
-
-An accepted request alone cannot confirm a reset. Compare a fresh full
-read with the pre-command areas and zones. Missing targets or missing
-state fields leave the outcome unknown. Check AreaStatus and AlarmInfo
-independently. ZoneAlarm describes the last alarm. Avoid automatic retries
-after a timeout because another alarm could have occurred in the meantime.
+Diagnostics expose aggregate counts, command enablement and the last
+request outcome. Raw frames, credentials and identifiers stay private.
 
 ## M7 - Event log discovery
 

@@ -321,7 +321,7 @@ class TestPanels(unittest.TestCase):
 
     def test_dialog_marker_is_opt_in(self):
         data = status([area(10, "A", "Dis", "[1]")])
-        data.memory_reset_descriptors = [{"flags": {"enable": True}}]
+        data.memory_reset_all_enabled = True
         _, (panel,) = setup(data, 10)
         self.assertNotIn("memory_reset_all_enabled", panel.extra_state_attributes)
         self.assertNotIn("byalarm_extended_dialog", panel.extra_state_attributes)

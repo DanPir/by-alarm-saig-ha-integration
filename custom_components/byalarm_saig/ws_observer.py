@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from .api import ByAlarmClient, SystemStatus
+    from .api import ByAlarmClient
 
 
 def _now() -> str:
@@ -23,35 +23,9 @@ class WebSocketObserver:
         self.live_enabled = False
         self.validated_fields: Counter[str] = Counter()
         self.live_counts: Counter[str] = Counter()
-        self._memory_session: int | None = None
-        self._reset_samples: dict[str, Counter[str]] = {}
 
-    def snapshot_received(self, status: SystemStatus | None = None) -> None:
+    def snapshot_received(self) -> None:
         self.snapshot_count += 1
-        if status is None or not status.saig2:
-            return
-        session = getattr(self.client, "ws_sessions", None)
-        if session != self._memory_session:
-            self._reset_samples.clear()
-            self._memory_session = session
-        # A push can update memory without refreshing the command descriptor.
-        # Only compare observations from successful full reads.
-        if status.area_alarm_memory:
-            state = "memory_present"
-        elif (status.areas and all(a.raw_area_status is not None for a in status.areas)
-              and all(z.alarm_info in ("Idle", "Alarm") for z in status.zones)):
-            state = "no_memory_reported"
-        else:
-            state = "incomplete"
-        flag = status.memory_reset_all_enabled
-        key = "unknown" if flag is None else ("true" if flag else "false")
-        self._reset_samples.setdefault(state, Counter())[key] += 1
-
-    def reset_samples(self) -> dict:
-        """Return aggregate enable observations for the current session only."""
-        if self._memory_session != getattr(self.client, "ws_sessions", None):
-            return {}
-        return {state: dict(counts) for state, counts in self._reset_samples.items()}
 
     def report(self) -> dict:
         return {
