@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections import deque
 from datetime import timedelta
 
 from homeassistant.config_entries import ConfigEntry
@@ -63,6 +64,7 @@ class ByAlarmCoordinator(DataUpdateCoordinator[SystemStatus]):
         self.client = client
         self.ws_observer = observer
         self.area_idsf = area_idsf
+        self.arming_attempts = deque(maxlen=10)
         self._confirm_targets: dict[int, str] = {}
         self._confirm_task: asyncio.Task | None = None
         self._zone_waiters: dict[asyncio.Future, tuple[int, set[int]]] = {}

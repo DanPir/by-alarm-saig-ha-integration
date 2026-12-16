@@ -121,6 +121,9 @@ def status(blocks):
 
 
 class FakeCoord:
+    async def async_refresh(self):
+        pass
+
     last_update_success = True
 
     async def async_wait_for_zone_open(self, zone_ids):
@@ -128,6 +131,7 @@ class FakeCoord:
 
     def __init__(self, data, area_idsf):
         self.data = data; self.area_idsf = area_idsf; self.calls = []
+        self.arming_attempts = []
 
     async def async_arm(self, mode, area_idsf=None):
         self.calls.append(("arm", mode, area_idsf))

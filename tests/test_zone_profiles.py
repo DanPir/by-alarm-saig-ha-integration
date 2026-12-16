@@ -1,9 +1,9 @@
 """Read-only, per-area arming history."""
 import asyncio
 import unittest
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
-from test_panels import api, area, coord_mod, setup, status, zone
+from test_panels import HomeAssistantError, api, area, coord_mod, setup, status, zone
 
 
 def sample(mode="ParA", armed=(True, False)):
@@ -74,6 +74,46 @@ class ProfileTests(unittest.TestCase):
         self.assertEqual(error.translation_placeholders, {"zones": "Door"})
         self.assertEqual(coord.calls, [])
 
+    def test_unrelated_pir_does_not_hide_delayed_window(self):
+        for push in (True, False):
+            data = sample("Dis")
+            data.zones[0].opened = False
+            coord, (panel,) = setup(data, 10)
+            coord.profiles = self.profiles
+            coord.async_arm = AsyncMock(side_effect=api.ByAlarmError(23, "doaction"))
+            coord.async_wait_for_zone_open = AsyncMock(return_value={20} if push else set())
+            coord.async_refresh = AsyncMock(side_effect=lambda: setattr(data.zones[0], "opened", True))
+            with self.assertRaises(HomeAssistantError) as caught:
+                asyncio.run(panel.async_alarm_arm_night())
+            coord.async_wait_for_zone_open.assert_awaited_once_with({20})
+            self.assertEqual(coord.async_refresh.await_count, int(not push))
+            coord.async_arm.assert_awaited_once_with("ParA", 10)
+            self.assertEqual(caught.exception.translation_placeholders, {"zones": "Door"})
+            record, = coord.arming_attempts
+            self.assertEqual(record["error"], 23)
+            self.assertEqual(record["outcome"], "rejected")
+            self.assertEqual(record["open_before"], 1)
+            self.assertEqual(record["relevant_before"], 0)
+            self.assertEqual(record["relevant_observed"], 1)
+            self.assertEqual("late_push_ms" in record, push)
+            self.assertNotIn("Door", str(record))
+
+    def test_transient_opening_during_request(self):
+        data = sample("Dis")
+        data.zones[0].opened = False
+        coord, (panel,) = setup(data, 10)
+        coord.profiles = self.profiles
+        async def reject(*args):
+            for opened in (True, False):
+                data.zones[0].opened = opened
+                panel._handle_coordinator_update()
+            raise api.ByAlarmError(23, "doaction")
+        coord.async_arm = reject
+        with self.assertRaises(HomeAssistantError) as caught:
+            asyncio.run(panel.async_alarm_arm_night())
+        self.assertEqual(caught.exception.translation_placeholders, {"zones": "Door"})
+        self.assertFalse(coord.arming_attempts[0]["late_activity"])
+
     def test_pir_only_sends_one_normal_partial_request(self):
         data = sample("Dis")
         data.zones[0].opened = False
@@ -84,6 +124,16 @@ class ProfileTests(unittest.TestCase):
         asyncio.run(panel.async_alarm_arm_night())
         self.assertEqual(coord.calls, [("arm", "ParA", 10)])
         self.assertFalse(any(z.excluded for z in data.zones))
+        record, = coord.arming_attempts
+        self.assertTrue(record["profile_known"])
+        self.assertEqual(record["outcome"], "awaiting_confirmation")
+        coord.data = sample("ParA")
+        coord.data.areas[0].exit_time = True
+        panel._handle_coordinator_update()
+        self.assertEqual(record["outcome"], "exit_delay")
+        coord.data.areas[0].exit_time = False
+        panel._handle_coordinator_update()
+        self.assertEqual(record["outcome"], "confirmed")
 
 
 if __name__ == "__main__":

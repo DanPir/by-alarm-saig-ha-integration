@@ -65,7 +65,7 @@ ARM_COMMANDS = {
 }
 DISARM_COMMAND = ("SFE_Cmd_Dis", "Dis")
 # By-alarm Plus (Saig2): un solo comando per area, SFE_Cmd_Insert, con valore JSON
-# {"mode": "Tot"/"Dis"/"ParA".., "special", "forced", "inhibitZones"} (mapping to VIEW unverified)
+# {"mode": "Tot"/"Dis"/"ParA".., "special", "forced", "inhibitZones"} (special = immediate activation, forced/inhibitZones unverified)
 # (stesso formato dell'app Vimar VIEW). I modi ammessi per il codice utente stanno in SFE_AvailableInsertMode.
 SAIG2_INSERT_COMMAND = "SFE_Cmd_Insert"
 ZONE_ALARM_MEMORY = "Memory"  # valore di SFE_State_AlarmInfo per una zona con allarme in memoria

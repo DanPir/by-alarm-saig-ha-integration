@@ -4,6 +4,30 @@ Custom integration to control a **Vimar By-Alarm** intrusion system (**SAIG**
 model gateway) directly from Home Assistant, without needing the VIEW
 app. This is not an official Vimar integration.
 
+## Two improvements over VIEW for Android on By-alarm Plus
+
+We observed both differences on one SAIG2 installation. Behavior may vary
+with the VIEW version, panel firmware and installation settings.
+
+- **Exit countdown that follows the panel.** The custom card shows an
+  [estimated countdown](#estimated-exit-countdown-on-by-alarm-plus). In our
+  tests, closing the door configured to end the exit delay armed the system
+  before the 120 seconds elapsed. With live push, the card immediately
+  stopped counting when the panel reported the end of the exit phase.
+  This also works without selecting the separate **Immediate** switch.
+- **Warnings tailored to the selected partial.** VIEW for Android listed
+  an active study PIR even though Night did not monitor it. After learning
+  Night, the extended Home Assistant dialog skipped that warning. Repeated
+  Night attempts succeeded with the PIR active, without requesting an
+  exclusion. An open window monitored by Night still appears in the prompt.
+  The compact card keeps all open zones visible.
+
+**After changing the panel configuration**, arm each partial you use at
+least once with no exclusions. Let any exit delay finish and wait for a
+complete refresh before disarming. Check that the partial appears in
+`zone_aperte_per_parziale` (an empty list is valid). Changes to membership
+alone may leave the old profile in use until that partial is armed again.
+
 ## What you need before starting
 
 To configure the integration you'll need the following data from your
@@ -498,6 +522,25 @@ verify push registration. For delivery, compare `live_push.applied` and
 registration alone does not establish that every field sends updates.
 Reloading the integration resets these counters.
 
+## Observed zones per arming mode
+
+SAIG2 stores observed zone IDs locally per area and insertion mode. Each
+complete armed snapshot after the exit phase replaces that mode's previous
+membership. Live push requests a fresh snapshot after arming or exit completion.
+Polling alone can miss short arm/disarm cycles. A change to partial membership
+may remain invisible until the next successful activation.
+
+In the extended dialog, standard and immediate partial arming check only
+open zones observed in that partial. An empty list skips the prompt. An
+unknown profile falls back to all open zones. While the dialog is open, HA
+continues receiving live updates. At confirmation, a changed nonempty list
+requires a new decision. If all relevant zones have cleared, no second
+prompt is needed. Confirmation sends one normal
+request for the selected mode without forcing or inhibiting zones. A rejection
+with no matching activity still reports the gateway error. The compact card,
+general badges and standard HA service calls remain unchanged. The panel
+attribute `zone_aperte_per_parziale` lists open candidates by learned partial.
+
 ## By-alarm Plus arming refused (error 23)
 
 For full and partial arming, Home Assistant can show a message such as
@@ -513,22 +556,29 @@ again when it is rejected. This includes a PIR that cleared before the reply
 or became active while the request was pending. Only named, non-excluded
 zones assigned to the requested area are shown, once per name. Without
 usable area membership or activity, the message stays generic. Polling alone
-can miss short events, as can activity entirely between the two observations.
+can miss short events. With live push, the integration also retains activity
+that starts and ends while the command is in flight.
 
-If neither observation shows activity and live zone push is available,
+If neither observation shows relevant activity and live zone push is available,
 the panel clears its pending state immediately and waits up to one second
 for the first relevant opening before displaying the error. A field test
 showed a push arriving 352 ms after the rejection. Late activity is labelled
 separately because it may have started after the attempt.
 
-This adds no extra gateway requests, retries or changes to arming behavior.
-WebSocket diagnostics do not retain command replies or zone names.
+If no relevant opening arrives, the integration requests a fresh snapshot,
+including when live push is unavailable. It never retries a refused command
+automatically. Review the current zones before making another attempt.
+
+Diagnostics include the last ten SAIG2 arming attempts in memory. They
+record modes, counts, timing and outcomes without zone names, identifiers
+or raw replies. A gateway acknowledgement alone does not confirm arming.
 
 ## Known limitations
 
 - On By-alarm Plus, Full Arm, Partial A and Disarm have been tested on
-  hardware. Partials B-D have only been tested offline. Immediate activation,
-  forced arming and zone exclusion are not supported yet.
+  hardware, including immediate activation for Full and Partial A.
+  Partials B-D have only been tested offline. Forced arming and explicit
+  zone exclusion are not supported yet.
 - The device password saved by VIEW Pro was stable in testing, but the
   gateway could theoretically regenerate it: if that happens, it would need
   to be updated in the integration's configuration
@@ -561,22 +611,6 @@ one export. Add `--insert-flags` to include known modes and insertion flags.
 These options reveal activity patterns. Review the report before sharing.
 The SAIG2 zone attribute `comando_inclusione_abilitato` reports the explicit
 discovery flag when known. It does not establish permission to change a zone.
-
-### Observed zones per arming mode
-
-SAIG2 stores observed zone IDs locally per area and insertion mode. Each
-complete armed snapshot after the exit phase replaces that mode's previous
-membership. Live push requests a fresh snapshot after arming or exit completion.
-Polling alone can miss short arm/disarm cycles. A change to partial membership
-may remain invisible until the next successful activation.
-
-In the extended dialog, standard and immediate partial arming check only
-open zones observed in that partial. An empty list skips the prompt. An
-unknown profile falls back to all open zones. Confirmation sends one normal
-request for the selected mode without forcing or inhibiting zones. A rejection
-with no matching activity still reports the gateway error. The compact card,
-general badges and standard HA service calls remain unchanged. The panel
-attribute `zone_aperte_per_parziale` lists open candidates by learned partial.
 
 ### Credential storage
 

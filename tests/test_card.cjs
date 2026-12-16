@@ -434,25 +434,40 @@ test("tile, immediate actions and toggle share one HA card in both states", asyn
   }
 });
 
-test("partial confirmation skips unrelated activity and respects remapped modes", () => {
+test("partial confirmation skips unrelated activity and respects remapped modes", async () => {
   const panel = { state: "disarmed", attributes: {
     partial_mode_mapping: { ParA: "armed_home", ParB: "armed_night" },
     zone_aperte: ["PIR"], zone_aperte_per_parziale: { ParB: [] },
   }};
   const prompts = [];
-  context.window.confirm = text => { prompts.push(text); return false; };
-  try {
-    assert.equal(context.confirmPartialAttempt(panel, "armed_night", true), true);
-    assert.equal(prompts.length, 0);
-    panel.attributes.zone_aperte.push("Window");
-    panel.attributes.zone_aperte_per_parziale.ParB = ["Window"];
-    assert.equal(context.confirmPartialAttempt(panel, "armed_night", true), false);
-    assert.match(prompts[0], /Window/);
-    assert.doesNotMatch(prompts[0], /PIR/);
-    assert.equal(context.confirmPartialAttempt(panel, "armed_home", false), false);
-    assert.match(prompts[1], /PIR\nWindow/);
-    assert.equal(context.confirmPartialAttempt(panel, "disarmed", false), true);
-    assert.equal(context.confirmPartialAttempt(panel, "armed_away", false), true);
-    assert.equal(prompts.length, 2);
-  } finally { delete context.window.confirm; }
+  const review = state => context.confirmPartialAttempt(() => panel, state, names => {
+    prompts.push([...names]);
+    return false;
+  });
+  assert.equal(await review("armed_night"), true);
+  assert.equal(prompts.length, 0);
+  panel.attributes.zone_aperte.push("Window");
+  panel.attributes.zone_aperte_per_parziale.ParB = ["Window"];
+  assert.equal(await review("armed_night"), false);
+  assert.equal(await review("armed_home"), false);
+  assert.equal(await review("disarmed"), true);
+  assert.equal(await review("armed_away"), true);
+  assert.deepEqual(prompts, [["Window"], ["PIR", "Window"]]);
+});
+
+test("recheck the live partial after consent, including cancellation and cleared sensors", async () => {
+  const panel = { state: "disarmed", attributes: {
+    partial_mode_mapping: { ParA: "armed_night" }, zone_aperte: ["Window"] } };
+  const prompts = [];
+  const review = ask => context.confirmPartialAttempt(() => panel, "armed_night", ask);
+  assert.equal(await review(names => {
+    prompts.push([...names]);
+    if (prompts.length === 2) return false;
+    panel.attributes.zone_aperte.push("Door");
+    return true;
+  }), false);
+  assert.deepEqual(prompts, [["Window"], ["Door", "Window"]]);
+  assert.equal(await review(() => { panel.attributes.zone_aperte = []; return true; }), true);
+  panel.attributes.zone_aperte = ["Door"];
+  assert.equal(await review(() => { panel.state = "arming"; return true; }), false);
 });

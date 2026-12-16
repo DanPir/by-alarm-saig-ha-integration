@@ -16,6 +16,7 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: ConfigE
     if status and status.saig2:
         report["arming_options"] = {
             "last_update_success": coordinator.last_update_success,
+            "recent_attempts": [dict(item) for item in getattr(coordinator, "arming_attempts", ())],
             "area_modes": [
                 {
                     mode: {

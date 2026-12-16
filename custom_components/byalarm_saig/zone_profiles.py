@@ -65,6 +65,9 @@ class ZoneProfiles:
             result[key] = {"layout": layout, "modes": modes}
         self._publish(result)
 
+    def has_profile(self, area, mode):
+        return mode in self.data.get(str(area.idsf), {}).get("modes", {})
+
     def partial_activity(self, area, mode, zones, active):
         """Unknown membership keeps every candidate. A known partial can match none."""
         if mode not in DEFAULT_MODES:

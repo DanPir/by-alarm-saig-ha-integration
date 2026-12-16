@@ -477,17 +477,54 @@ const alarmActions = {
 
 const partialKeys = ["ParA", "ParB", "ParC", "ParD"];
 
-function confirmPartialAttempt(panel, state, italian) {
-  const a = panel.attributes;
-  const partial = partialKeys.find(key => a.partial_mode_mapping?.[key] === state);
-  if (!partial || panel.state !== "disarmed") return true;
-  const observed = a.zone_aperte_per_parziale?.[partial];
-  const opened = Array.isArray(observed) ? observed : a.zone_aperte;
-  if (!Array.isArray(opened) || !opened.length) return true;
-  const title = italian ? "Zone aperte" : "Open zones";
-  const question = italian ? "Provare l’inserimento senza escludere zone?" :
+function askAboutZones(parent, names, partial, it) {
+  // A modal HTML dialog keeps the WebSocket event loop running while the user reads.
+  const prompt = document.createElement("dialog");
+  prompt.setAttribute("aria-labelledby", "zone-question");
+  prompt.innerHTML = `<strong id="zone-question"></strong><ul></ul><p></p>
+    <footer><button autofocus></button><button></button></footer>`;
+  prompt.querySelector("strong").textContent = (it ? "Zone aperte" : "Open zones") + " (" + partial + ")";
+  for (const name of names) {
+    const row = document.createElement("li");
+    row.textContent = name;
+    prompt.querySelector("ul").appendChild(row);
+  }
+  prompt.querySelector("p").textContent = it ? "Provare l'inserimento senza escludere zone?" :
     "Try arming without excluding zones?";
-  return window.confirm(`${title} (${partial})\n\n${opened.join("\n")}\n\n${question}`);
+  const [cancel, proceed] = prompt.querySelectorAll("button");
+  cancel.textContent = it ? "Annulla" : "Cancel";
+  proceed.textContent = it ? "Procedi" : "Proceed";
+  cancel.onclick = () => prompt.close();
+  proceed.onclick = () => prompt.close("proceed");
+  parent.appendChild(prompt);
+  return new Promise(resolve => {
+    prompt.onclose = () => {
+      prompt.remove();
+      resolve(parent.open && prompt.returnValue === "proceed");
+    };
+    prompt.showModal();
+  });
+}
+
+async function confirmPartialAttempt(getPanel, state, ask) {
+  const panel = getPanel();
+  if (!panel) return false;
+  const partial = partialKeys.find(key => panel.attributes.partial_mode_mapping?.[key] === state);
+  if (!partial || panel.state !== "disarmed") return true;
+  let approved = [];
+  while (true) {
+    const current = getPanel();
+    if (current?.state !== "disarmed" || current.attributes.partial_mode_mapping?.[partial] !== state)
+      return false;
+    const a = current.attributes;
+    const observed = a.zone_aperte_per_parziale?.[partial];
+    const opened = Array.isArray(observed) ? observed : a.zone_aperte;
+    if (!Array.isArray(opened) || !opened.length) return true;
+    const names = [...opened].sort();
+    if (JSON.stringify(names) === JSON.stringify(approved)) return true;
+    if (!await ask(names, partial)) return false;
+    approved = names;
+  }
 }
 
 function immediateModes(panel) {
@@ -501,7 +538,7 @@ function immediateModes(panel) {
 }
 
 // Each surface owns its selection. Never change the native tile's service calls.
-function bindImmediate(parent, getHass, id, onActive, compact = false, icons) {
+function bindImmediate(parent, getHass, id, onActive, compact = false, icons, review) {
   const host = document.createElement("div");
   host.style.flex = "none";
   parent.appendChild(host);
@@ -585,7 +622,9 @@ function bindImmediate(parent, getHass, id, onActive, compact = false, icons) {
       button.onclick = async () => {
         if (!active || sending || !host.isConnected || !actions.contains(button) ||
             !immediateModes(panel()).includes(mode)) return;
-        if (!compact && !confirmPartialAttempt(panel(), state, it)) return;
+        if (review && !await review(state)) return;
+        if (!active || sending || !host.isConnected || !actions.contains(button) ||
+            !immediateModes(panel()).includes(mode)) return;
         sending = true;
         error.textContent = "";
         update();
@@ -735,10 +774,14 @@ function openByAlarmDialog(root, id, openNative) {
   const $ = sel => shadow.querySelector(sel);
   const dialog = $("dialog");
   let timer, last, language, sending = false, controlsKey;
+  const review = state => confirmPartialAttempt(
+    () => dialog.open && byAlarmPanel(root.hass, id), state,
+    (names, partial) => askAboutZones(dialog, names, partial, root.hass.language?.startsWith("it"))
+  );
   const immediate = bindImmediate($("#immediate"), () => sending ? null : root.hass, id, active => {
     $("#controls").style.visibility = active ? "hidden" : "";
     $("#controls").inert = active;
-  });
+  }, false, undefined, review);
   const reset = $("#reset");
   const updateReset = bindMemoryReset(reset, () => sending ? null : byAlarmPanel(root.hass, id), async () => {
     sending = true;
@@ -792,7 +835,10 @@ function openByAlarmDialog(root, id, openNative) {
           const current = byAlarmPanel(root.hass, id);
           if (sending || !current || current.state === mode || current.state === "disarming" ||
               !byAlarmModes(current).includes(mode)) return;
-          if (!confirmPartialAttempt(current, mode, it)) return;
+          if (!await review(mode)) return;
+          const latest = byAlarmPanel(root.hass, id);
+          if (!dialog.open || sending || !latest || !controls.contains(button) || controls.inert ||
+              latest.state === mode || latest.state === "disarming" || !byAlarmModes(latest).includes(mode)) return;
           sending = true;
           $("#error").textContent = "";
           $("#reset-result").textContent = "";

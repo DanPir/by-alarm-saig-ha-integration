@@ -206,6 +206,16 @@ class LiveTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.co._zone_waiters)
         self.co.async_refresh.assert_not_called()
 
+    async def test_arming_attempts_are_bounded(self):
+        from test_panels import acp, Entry
+        panel = acp.ByAlarmPanel(self.co, Entry(), 10, "House", False)
+        for index in range(12):
+            await panel._run_command("Tot", asyncio.sleep(0), immediate=index % 2 == 1)
+        self.assertEqual(len(self.co.arming_attempts), 10)
+        self.assertTrue(self.co.arming_attempts[-1]["immediate"])
+        self.assertEqual(self.co.arming_attempts[-2]["outcome"], "superseded")
+        self.assertNotIn("Window", str(self.co.arming_attempts))
+
     async def test_zone_wait_timeout_and_unsubscribed(self):
         with patch.object(asyncio, "wait_for", side_effect=TimeoutError) as wait:
             self.assertFalse(await self.co.async_wait_for_zone_open({99}))
