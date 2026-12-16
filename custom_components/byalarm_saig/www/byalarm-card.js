@@ -475,7 +475,17 @@ function canResetMemory(panel) {
     byAlarmSummary(panel.attributes).active;
 }
 
-function bindMemoryReset(box, currentPanel, send) {
+const resetReasons = new Map([
+  ["status", ["Incomplete area status", "Stato area incompleto"]],
+  ["area_count", ["Reset requires exactly one visible area", "Il reset richiede una sola area visibile"]],
+  ["no_memory", ["No system memory reported", "Nessuna memoria segnalata dal sistema"]],
+  ["not_disarmed", ["Waiting for disarm confirmation", "In attesa della conferma di disinserimento"]],
+  ["active_alarm", ["An area or zone is still in alarm", "Un’area o una zona è ancora in allarme"]],
+  ["disabled", ["The gateway disabled reset", "Il gateway ha disabilitato l’azzeramento"]],
+  ["unknown_command", ["Reset command or enable flag unavailable", "Comando o abilitazione non disponibili"]],
+]);
+
+function bindMemoryReset(box, currentPanel, send, italian = () => false) {
   const start = box.querySelector("#reset-start");
   const actions = box.querySelector("#confirm-reset");
   const cancel = box.querySelector("#cancel-reset");
@@ -484,12 +494,19 @@ function bindMemoryReset(box, currentPanel, send) {
   let step = "idle", previous;
   function update() {
     const panel = currentPanel();
-    box.hidden = !canResetMemory(panel);
-    if (box.hidden || previous !== panel) step = "idle";
+    box.hidden = panel?.state !== "disarmed" || !byAlarmSummary(panel.attributes).active;
+    start.disabled = !canResetMemory(panel);
+    if (start.disabled || previous !== panel) step = "idle";
     previous = panel;
     start.hidden = step === "confirm";
     actions.hidden = !start.hidden;
-    message.textContent = step === "confirm" ? box.dataset.question : "";
+    if (!box.hidden && start.disabled) {
+      const reason = resetReasons.get(panel.attributes.memory_reset_blocker) ??
+        ["Reset unavailable. Check the integration version.", "Reset non disponibile. Verifica la versione dell’integrazione."];
+      message.textContent = reason[italian() ? 1 : 0];
+    } else {
+      message.textContent = step === "confirm" ? box.dataset.question : "";
+    }
   }
   start.onclick = () => {
     step = "confirm";
@@ -550,6 +567,7 @@ function openByAlarmDialog(root, id, openNative) {
       section.active b { background:var(--tone); color:var(--ink) }
       #reset { text-align:center; margin-bottom:8px }
       #reset-start, #reset-send { color:var(--error-color); font-weight:500 }
+      #reset-start:disabled { color:var(--secondary-text-color); cursor:default; background:transparent }
       #reset [role=status] { color:var(--secondary-text-color); font-size:14px }
       footer { text-align:end }
     </style>
@@ -588,7 +606,7 @@ function openByAlarmDialog(root, id, openNative) {
       sending = false;
       if (dialog.open) render();
     }
-  });
+  }, () => root.hass.language?.startsWith("it"));
   const cleanup = () => {
     clearInterval(timer);
     host.remove();

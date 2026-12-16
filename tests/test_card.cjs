@@ -29,6 +29,30 @@ test("reset requires current memory, explicit enable and disarmed state", () => 
     memory_reset_available: true, zone_ultimo_allarme: ["A"] } }), false);
 });
 
+test("blocked reset stays visible, explains why and cancels pending confirmation", () => {
+  const nodes = {};
+  const box = { dataset: { question: "?" }, querySelector: key => nodes[key] = { focus() {} } };
+  const panel = { state: "disarmed", attributes: {
+    allarme_in_memoria: true, memory_reset_available: true } };
+  const update = context.bindMemoryReset(box, () => panel, () => assert.fail("unexpected write"), () => true);
+  update();
+  nodes["#reset-start"].onclick();
+  panel.attributes.memory_reset_available = false;
+  panel.attributes.memory_reset_blocker = "disabled";
+  update();
+  assert.equal(box.hidden, false);
+  assert.equal(nodes["#reset-start"].disabled, true);
+  assert.equal(nodes["#confirm-reset"].hidden, true);
+  assert.match(nodes["[role=status]"].textContent, /disabilitato/);
+  panel.attributes.memory_reset_available = true;
+  update();
+  assert.equal(nodes["#reset-start"].disabled, false);
+  assert.equal(nodes["[role=status]"].textContent, "");
+  panel.attributes.allarme_in_memoria = false;
+  update();
+  assert.equal(box.hidden, true);
+});
+
 test("reset cancels, sends once and invalidates a stale confirmation", () => {
   const nodes = {};
   const box = { dataset: { question: "?", result: "done" },

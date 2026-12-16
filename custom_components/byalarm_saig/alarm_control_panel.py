@@ -205,7 +205,10 @@ class ByAlarmPanel(CoordinatorEntity[ByAlarmCoordinator], AlarmControlPanelEntit
             if self._entry.options.get(CONF_EXTENDED_DIALOG) is True:
                 attrs["byalarm_extended_dialog"] = True
                 attrs["memory_reset_all_enabled"] = status.memory_reset_all_enabled
-                attrs["memory_reset_available"] = self._reset_target() is not None
+                reason = self._reset_blocker()
+                attrs["memory_reset_available"] = reason is None
+                if reason and attrs["allarme_in_memoria"]:
+                    attrs["memory_reset_blocker"] = reason
                 if self._exit_seconds:
                     attrs["estimated_exit_duration"] = self._exit_seconds
             if (area.exit_time and self.alarm_state == AlarmControlPanelState.ARMING
@@ -297,17 +300,29 @@ class ByAlarmPanel(CoordinatorEntity[ByAlarmCoordinator], AlarmControlPanelEntit
             translation_placeholders={"zones": ", ".join(names)} if names else {},
         )
 
-    def _reset_target(self) -> int | None:
+    def _reset_blocker(self) -> str | None:
         status = self.coordinator.data
-        if (self._multi or self._pending or not self.coordinator.last_update_success
-                or not status or not status.saig2 or len(status.areas) != 1
-                or not status.area_alarm_memory or status.memory_reset_all_enabled is not True):
-            return None
+        if not self.coordinator.last_update_success or not status or not status.saig2:
+            return "status"
+        if self._multi or len(status.areas) != 1:
+            return "area_count"
+        if not status.area_alarm_memory:
+            return "no_memory"
         area = status.areas[0]
-        if (area.idsf != self._area_idsf or area.raw_insert_state != "Dis" or area.exit_time
-                or area.alarm or not area.raw_area_status or any(z.alarm_info == "Alarm" for z in status.zones)):
-            return None
-        return status.memory_reset_target
+        if area.idsf != self._area_idsf or not area.raw_area_status or not area.raw_insert_state:
+            return "status"
+        if self._pending or area.exit_time or area.raw_insert_state != "Dis":
+            return "not_disarmed"
+        if area.alarm or any(z.alarm_info == "Alarm" for z in status.zones):
+            return "active_alarm"
+        if status.memory_reset_all_enabled is False:
+            return "disabled"
+        if status.memory_reset_all_enabled is not True or status.memory_reset_target is None:
+            return "unknown_command"
+        return None
+
+    def _reset_target(self) -> int | None:
+        return self.coordinator.data.memory_reset_target if self._reset_blocker() is None else None
 
     async def async_reset_alarm_memory(self) -> None:
         """One global request, followed only by readback of visible memory."""

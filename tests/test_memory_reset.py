@@ -35,6 +35,26 @@ class ResetTests(unittest.TestCase):
         self.send.assert_awaited_once_with(42)
         self.assertFalse(self.panel.extra_state_attributes["memory_reset_available"])
 
+    def test_blocker_matches_service_guard(self):
+        for reason, change in (
+            ("disabled", lambda s: s.memory_reset_descriptors[0]["flags"].update(enable=False)),
+            ("unknown_command", lambda s: s.memory_reset_descriptors.clear()),
+            ("unknown_command", lambda s: setattr(s, "memory_reset_target", None)),
+            ("status", lambda s: setattr(s.areas[0], "raw_area_status", None)),
+            ("active_alarm", lambda s: setattr(s.zones[0], "alarm_info", "Alarm")),
+            ("not_disarmed", lambda s: setattr(s.areas[0], "exit_time", True)),
+            ("area_count", lambda s: s.areas.append(s.areas[0])),
+        ):
+            with self.subTest(reason=reason):
+                self.coord.data = snapshot()
+                change(self.coord.data)
+                attrs = self.panel.extra_state_attributes
+                self.assertEqual(attrs["memory_reset_blocker"], reason)
+                self.assertFalse(attrs["memory_reset_available"])
+                with self.assertRaises(HomeAssistantError):
+                    asyncio.run(self.panel.async_reset_alarm_memory())
+        self.send.assert_not_awaited()
+
     def test_recheck_before_send(self):
         armed = snapshot()
         armed.areas[0].raw_insert_state = "Tot"
