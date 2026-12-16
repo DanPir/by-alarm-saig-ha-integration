@@ -498,7 +498,7 @@ function bindImmediate(parent, getHass, id, onActive, compact = false) {
       /* In the dialog both sets of actions share the native controls' grid row. */
       ${compact ? "" : `
         :host(:not([hidden])) { display:contents }
-        section:not(:empty) { grid-area:1 / 1; align-self:center; margin:16px 0; padding:0;
+        section:not(:empty) { grid-area:1 / 1; align-self:stretch; align-items:stretch; margin:16px 0; padding:0;
           display:grid; grid-template-columns:repeat(auto-fit,minmax(92px,1fr)); gap:6px }
         label { grid-area:2 / 1 }
         [role=alert] { grid-area:3 / 1 }
