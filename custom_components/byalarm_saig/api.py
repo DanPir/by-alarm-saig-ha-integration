@@ -68,7 +68,6 @@ DISARM_COMMAND = ("SFE_Cmd_Dis", "Dis")
 # {"mode": "Tot"/"Dis"/"ParA".., "special": attivazione immediata, "forced", "inhibitZones"}
 # (stesso formato dell'app Vimar VIEW). I modi ammessi per il codice utente stanno in SFE_AvailableInsertMode.
 SAIG2_INSERT_COMMAND = "SFE_Cmd_Insert"
-MEMORY_RESET_VALUE = "MemResetAll"
 ZONE_ALARM_MEMORY = "Memory"  # valore di SFE_State_AlarmInfo per una zona con allarme in memoria
 # SFE_State_AreaStatus (By-alarm Plus): elenco con "Burglar" (intrusione), "Technical" (tecnico), "Memory"
 AREA_STATE_MEMORY = "Memory"
@@ -130,7 +129,7 @@ class AreaStatus:
     area_states: list = field(default_factory=list)  # Saig2: SFE_State_AreaStatus, es. ["Burglar", "Memory"]
     raw_insert_state: str | None = None
     raw_area_status: str | None = None
-    has_logical_area_id: bool = False
+    logical_area_id: int | None = None
 
 
 @dataclass
@@ -1074,7 +1073,9 @@ class ByAlarmClient:
                     status=get_elem(elements, "SFE_State_Status") or raw_area_status or "",
                     raw_insert_state=raw_insert_state,
                     raw_area_status=raw_area_status,
-                    has_logical_area_id=type(logical_id) in (str, int) and str(logical_id).isdecimal(),
+                    logical_area_id=(int(logical_id) if type(logical_id) in (str, int)
+                                     and 0 < len(str(logical_id)) <= 10 and str(logical_id).isascii()
+                                     and str(logical_id).isdecimal() and int(logical_id) > 0 else None),
                     zone_alarms=zone_alarms,
                     zone_ids=zone_ids,
                     alarm=sstype == "SS_Area_Saig2" and _saig2_area_alarm(area_states, zone_alarms, insert),
@@ -1113,17 +1114,19 @@ class ByAlarmClient:
             params=[{"accesscode": code}],
         )
 
-    async def async_reset_alarm_memory(self, target: int) -> None:
-        # Experimental SAIG command suffix convention, unverified on SAIG2.
+    async def async_reset_alarm_memory(self, target: int, area_id: int) -> None:
+        """VIEW sends a JSON array encoded as a string to the global block."""
+        if type(area_id) is not int or area_id <= 0:
+            raise ValueError("Invalid logical area ID")
         if not self.connected:
             raise ByAlarmConnectionError("Gateway disconnected")
         code = self._sai_accesscode()
-        attempt = {"variant": MEMORY_RESET_VALUE if MEMORY_RESET_VALUE in _PUBLIC_TOKENS else "other",
+        attempt = {"variant": "logical_area_list",
                    "outcome": "unknown"}
         self.last_memory_reset = attempt
         try:
             reply = await self._send_and_wait(
-                "doaction", args=[{"idsf": target, "sfetype": "SFE_Cmd_MemResetAll", "value": MEMORY_RESET_VALUE}],
+                "doaction", args=[{"idsf": target, "sfetype": "SFE_Cmd_MemResetAll", "value": json.dumps([area_id])}],
                 params=[{"accesscode": code}],
             )
         except ByAlarmError as err:

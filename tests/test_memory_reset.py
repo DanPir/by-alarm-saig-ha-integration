@@ -7,10 +7,12 @@ from test_panels import HomeAssistantError, api, area, setup, status, zone
 
 
 def snapshot(memory=True, enabled=True):
+    block = area(10, "A", "Dis", "[1]", area_status="[Memory]" if memory else "[]")
+    block["elements"].append({"sfetype": "SFE_State_AreaId", "value": "7"})
     return status([
         {"sstype": "SS_SaiPlant_All_Saig2", "idsf": 42, "elements": [
             {"sfetype": "SFE_Cmd_MemResetAll", "enable": enabled, "value": ""}]},
-        area(10, "A", "Dis", "[1]", area_status="[Memory]" if memory else "[]"),
+        block,
         zone(20, 1, "Z", alarm_info="Memory" if memory else "Idle"),
     ])
 
@@ -32,7 +34,7 @@ class ResetTests(unittest.TestCase):
         self.assertTrue(self.panel.extra_state_attributes["memory_reset_available"])
         self.refreshes(snapshot(), snapshot(False))
         asyncio.run(self.panel.async_reset_alarm_memory())
-        self.send.assert_awaited_once_with(42)
+        self.send.assert_awaited_once_with(42, 7)
         self.assertFalse(self.panel.extra_state_attributes["memory_reset_available"])
 
     def test_blocker_matches_service_guard(self):
@@ -72,7 +74,17 @@ class ResetTests(unittest.TestCase):
         with self.assertRaises(HomeAssistantError) as err:
             asyncio.run(self.panel.async_reset_alarm_memory())
         self.assertEqual(err.exception.translation_key, "reset_invalid_value")
-        self.send.assert_awaited_once_with(42)
+        self.send.assert_awaited_once_with(42, 7)
+
+    def test_logical_area_changed_or_missing(self):
+        for value in (None, 8):
+            changed = snapshot()
+            changed.areas[0].logical_area_id = value
+            self.coord.data = snapshot()
+            self.refreshes(changed)
+            with self.assertRaises(HomeAssistantError):
+                asyncio.run(self.panel.async_reset_alarm_memory())
+        self.send.assert_not_awaited()
 
     def test_rejected(self):
         self.send.side_effect = api.ByAlarmError(23, "doaction")

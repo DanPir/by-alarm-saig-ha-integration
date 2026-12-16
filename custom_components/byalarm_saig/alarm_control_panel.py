@@ -315,14 +315,19 @@ class ByAlarmPanel(CoordinatorEntity[ByAlarmCoordinator], AlarmControlPanelEntit
             return "not_disarmed"
         if area.alarm or any(z.alarm_info == "Alarm" for z in status.zones):
             return "active_alarm"
+        if area.logical_area_id is None:
+            return "status"
         if status.memory_reset_all_enabled is False:
             return "disabled"
         if status.memory_reset_all_enabled is not True or status.memory_reset_target is None:
             return "unknown_command"
         return None
 
-    def _reset_target(self) -> int | None:
-        return self.coordinator.data.memory_reset_target if self._reset_blocker() is None else None
+    def _reset_target(self) -> tuple[int, int] | None:
+        if self._reset_blocker() is not None:
+            return None
+        data = self.coordinator.data
+        return data.memory_reset_target, data.areas[0].logical_area_id
 
     async def async_reset_alarm_memory(self) -> None:
         """One global request, followed only by readback of visible memory."""
@@ -337,7 +342,7 @@ class ByAlarmPanel(CoordinatorEntity[ByAlarmCoordinator], AlarmControlPanelEntit
                 raise HomeAssistantError(translation_domain=DOMAIN, translation_key="reset_unavailable")
             zones = {z.idsf for z in coord.data.zones if z.alarm_info == ZONE_ALARM_MEMORY}
             try:
-                await coord.client.async_reset_alarm_memory(target)
+                await coord.client.async_reset_alarm_memory(*target)
             except ByAlarmError as err:
                 if err.code == 11:
                     raise HomeAssistantError(translation_domain=DOMAIN, translation_key="reset_invalid_value") from err
@@ -353,6 +358,7 @@ class ByAlarmPanel(CoordinatorEntity[ByAlarmCoordinator], AlarmControlPanelEntit
                 data = coord.data
                 if (coord.last_update_success and data and data.saig2 and len(data.areas) == 1
                         and data.areas[0].idsf == self._area_idsf and data.areas[0].raw_area_status
+                        and data.areas[0].logical_area_id == target[1]
                         and not data.area_alarm_memory and not data.area_alarm
                         and zones <= {z.idsf for z in data.zones if z.alarm_info == "Idle"}):
                     return

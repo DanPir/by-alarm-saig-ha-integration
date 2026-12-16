@@ -69,6 +69,12 @@ does not identify a specific device or provide a battery percentage.
 
 ## M5 — Alarm memory
 
+A successful VIEW doaction used the global plant target and a string
+containing a serialized array of one integer matching SFE_State_AreaId.
+The gateway returned error 0. HA now uses the discovered logical ID and
+checks it again before sending. Multi-area semantics and HA hardware
+validation remain open. No original frames or credentials are stored here.
+
 The observed SAIG2 discovery advertised `SFE_Cmd_MemResetAll` on
 `SS_SaiPlant_All_Saig2`. Its discovery value was empty before and after
 a manual reset. The earlier diagnostics omitted `enable`. Neither the

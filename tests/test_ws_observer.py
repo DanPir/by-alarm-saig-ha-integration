@@ -138,25 +138,25 @@ class ObservationTests(unittest.IsolatedAsyncioTestCase):
             "kind": "json_list", "count": 3, "known_tokens": ["Dis", "Tot"]})
         self.assertEqual(shape["fields"]["value"], {"kind": "json_dict", "count": 1})
 
-    async def test_reset_request_uses_command_suffix_once(self):
+    async def test_reset_request_uses_serialized_area_list_once(self):
         self.client.connected = True
         self.client._sai_accesscode = Mock(return_value="mock")
         self.client._send_and_wait = AsyncMock(return_value={"type": "response", "function": "doaction"})
-        await self.client.async_reset_alarm_memory(42)
-        self.assertEqual(self.client.last_memory_reset, {"variant": "MemResetAll", "outcome": "acknowledged"})
+        await self.client.async_reset_alarm_memory(42, 7)
+        self.assertEqual(self.client.last_memory_reset, {"variant": "logical_area_list", "outcome": "acknowledged"})
         self.client._send_and_wait.assert_awaited_once_with(
-            "doaction", args=[{"idsf": 42, "sfetype": "SFE_Cmd_MemResetAll", "value": "MemResetAll"}],
+            "doaction", args=[{"idsf": 42, "sfetype": "SFE_Cmd_MemResetAll", "value": "[7]"}],
             params=[{"accesscode": "mock"}])
 
     async def test_hypothetical_memory_reset_response_is_not_a_state_change(self):
-        # Offline transport only. Hardware acceptance of the suffix is unverified.
+        # Offline transport only. Exercise response routing without a gateway.
         writer = Mock(drain=AsyncMock())
         for msgid, error in enumerate((0, 11), start=1):
             self.client._writer = writer
             self.client._closing = False
             self.client.connected = True
             self.client._sai_accesscode = Mock(return_value="mock")
-            task = asyncio.create_task(self.client.async_reset_alarm_memory(42))
+            task = asyncio.create_task(self.client.async_reset_alarm_memory(42, 7))
             await asyncio.sleep(0)
             await self.feed({"msgid": str(msgid), "type": "response",
                              "function": "doaction", "error": error, "result": []})
@@ -164,7 +164,7 @@ class ObservationTests(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaises(api.ByAlarmError):
                     await task
                 self.assertEqual(self.client.last_memory_reset, {
-                    "variant": "MemResetAll", "outcome": "rejected", "error_code": 11})
+                    "variant": "logical_area_list", "outcome": "rejected", "error_code": 11})
             else:
                 await task
             self.assertEqual(writer.write.call_count, msgid)
