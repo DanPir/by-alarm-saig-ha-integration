@@ -96,6 +96,17 @@ since integration setup. An acknowledgement does not prove memory cleared.
 The count of areas reporting a numeric AreaId does not establish that
 MemResetAll accepts an area identifier.
 
+The fourth experiment sends the string `"MemResetAll"` once on confirmation,
+following the command suffix convention of older SAIG commands. The SAIG2
+format remains unverified. Discovery alone never triggers a reset.
+
+Export diagnostics after the attempt and before reloading. Compare
+`data.alarm_memory.last_reset_request` with `command_metadata` and the
+current memory counts. Metadata summarizes up to eight distinct shapes
+per command for MemResetAll, MuteAll, Insert and Inclusion. Only known
+protocol literals are retained. Other fields are counted by type.
+Missing tokens do not rule out other accepted values.
+
 The SystemFunction 1.9.1 changelog (entry 1.4.9) mentions an `enable`
 tag for this command. Earlier diagnostics checked only `enabled` among
 these two spellings. Check `enable_present` alongside `flags.enable` to

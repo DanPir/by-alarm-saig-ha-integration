@@ -68,7 +68,7 @@ DISARM_COMMAND = ("SFE_Cmd_Dis", "Dis")
 # {"mode": "Tot"/"Dis"/"ParA".., "special": attivazione immediata, "forced", "inhibitZones"}
 # (stesso formato dell'app Vimar VIEW). I modi ammessi per il codice utente stanno in SFE_AvailableInsertMode.
 SAIG2_INSERT_COMMAND = "SFE_Cmd_Insert"
-MEMORY_RESET_VALUE = "Execute"
+MEMORY_RESET_VALUE = "MemResetAll"
 ZONE_ALARM_MEMORY = "Memory"  # valore di SFE_State_AlarmInfo per una zona con allarme in memoria
 # SFE_State_AreaStatus (By-alarm Plus): elenco con "Burglar" (intrusione), "Technical" (tecnico), "Memory"
 AREA_STATE_MEMORY = "Memory"
@@ -184,6 +184,7 @@ class SystemStatus:
     lines: list = field(default_factory=list)  # linee di attivazione (By-alarm Plus)
     communicator_batteries: dict[int, int | None] = field(default_factory=dict)
     memory_reset_descriptors: list[dict] = field(default_factory=list)
+    command_metadata: dict[str, list[dict]] = field(default_factory=dict)
     memory_reset_target: int | None = None
 
     @property
@@ -192,6 +193,49 @@ class SystemStatus:
         if len(self.memory_reset_descriptors) != 1:
             return None
         return self.memory_reset_descriptors[0]["flags"].get("enable")
+
+
+_COMMAND_FIELDS = {
+    "type", "datatype", "valuetype", "format", "schema", "params", "parameters",
+    "values", "allowedvalues", "availablevalues", "possiblevalues", "validvalues",
+    "enum", "options", "range", "min", "max", "step", "default", "constraints",
+    "access", "permissions", "mode", "enable", "enabled", "allowed", "writable",
+    "readonly", "authorized", "value", "areaid", "areas", "idsf",
+}
+_PUBLIC_TOKENS = {
+    "MemResetAll", "MemReset", "Reset", "ResetAll", "Execute", "True", "False",
+    "On", "Off", "Dis", "Tot", "ParA", "ParB", "ParC", "ParD", "MuteAll",
+    "string", "integer", "boolean", "number", "array", "object", "enum", "json",
+}
+
+
+def _command_metadata(element: dict) -> dict:
+    """Keep protocol field shapes and known literals, never arbitrary keys or values."""
+    fields = {}
+    unknown = Counter()
+    for key, value in element.items():
+        if key == "sfetype":
+            continue
+        name = key.lower().replace("_", "").replace("-", "")
+        kind = type(value).__name__ if value is not None else "null"
+        if name not in _COMMAND_FIELDS:
+            unknown[kind] += 1
+            continue
+        if isinstance(value, str) and len(value) <= 4096 and value.lstrip().startswith(("[", "{")):
+            try:
+                value = json.loads(value)
+                kind = "json_" + type(value).__name__
+            except (ValueError, RecursionError):
+                pass
+        detail = {"kind": kind}
+        if isinstance(value, (list, dict)):
+            detail["count"] = len(value)
+        items = value if isinstance(value, list) else [value]
+        tokens = sorted({item for item in items if isinstance(item, str) and item in _PUBLIC_TOKENS})
+        if tokens:
+            detail["known_tokens"] = tokens
+        fields[name] = detail
+    return {"fields": fields, "other_fields_by_type": dict(unknown)}
 
 
 def _memory_reset_descriptor(element: dict) -> dict:
@@ -938,6 +982,13 @@ class ByAlarmClient:
         for block in blocks:
             sstype = block.get("sstype")
             elements = block.get("elements", [])
+            if sstype in ("SS_SaiPlant_All_Saig2", "SS_Area_Saig2", "SS_Zone"):
+                for element in elements or ():
+                    cmd = element.get("sfetype") if isinstance(element, dict) else None
+                    if cmd in ("SFE_Cmd_MemResetAll", "SFE_Cmd_MuteAll", "SFE_Cmd_Insert", "SFE_Cmd_Inclusion"):
+                        shapes = status.command_metadata.setdefault(cmd, [])
+                        if len(shapes) < 8 and (shape := _command_metadata(element)) not in shapes:
+                            shapes.append(shape)
 
             # By-alarm Plus: il gateway usa "SS_SaiPlant_All_Saig2" e "SS_Area_Saig2" al posto di
             # "SS_Service_Saig" e "SS_Area". SS_SaiPlant_All_Saig2 contiene solo comandi (MuteAll,
@@ -1063,11 +1114,11 @@ class ByAlarmClient:
         )
 
     async def async_reset_alarm_memory(self, target: int) -> None:
-        # Experimental: Execute is documented for ActiveScene, not MemResetAll.
+        # Experimental SAIG command suffix convention, unverified on SAIG2.
         if not self.connected:
             raise ByAlarmConnectionError("Gateway disconnected")
         code = self._sai_accesscode()
-        attempt = {"variant": "execute" if MEMORY_RESET_VALUE == "Execute" else "other",
+        attempt = {"variant": MEMORY_RESET_VALUE if MEMORY_RESET_VALUE in _PUBLIC_TOKENS else "other",
                    "outcome": "unknown"}
         self.last_memory_reset = attempt
         try:

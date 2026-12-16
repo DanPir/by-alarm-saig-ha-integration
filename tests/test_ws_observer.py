@@ -70,6 +70,9 @@ class ObservationTests(unittest.IsolatedAsyncioTestCase):
         coord.data = self.client._parse_sai_discovery(blocks)
         report = await export(hass, entry)
         self.assertNotIn("private-canary", json.dumps(report))
+        metadata = report["alarm_memory"].pop("command_metadata")
+        self.assertEqual(set(metadata), {"SFE_Cmd_MuteAll", "SFE_Cmd_MemResetAll"})
+        self.assertEqual(metadata["SFE_Cmd_MemResetAll"][0]["other_fields_by_type"], {"str": 1})
         self.assertEqual(report["alarm_memory"], {
             "last_reset_request": None, "areas_with_logical_id": 0,
             "last_update_success": True, "areas_with_memory": 1, "zones_with_memory": 1,
@@ -120,18 +123,33 @@ class ObservationTests(unittest.IsolatedAsyncioTestCase):
         self.observer.snapshot_received(status(blocks))
         self.assertEqual(self.observer.reset_samples(), {"memory_present": {"unknown": 1}})
 
-    async def test_reset_request_uses_execute_once(self):
+    def test_metadata_filters_keys_values_and_duplicates(self):
+        element = {"sfetype": "SFE_Cmd_Insert", "allowedValues": '["Tot","private-canary","Dis"]',
+                   "value": '{"accesscode":"private-canary"}', "private-canary": 123456,
+                   "params": {"private-canary": "private-canary"}, "idsf": 123456}
+        data = self.client._parse_sai_discovery([
+            {"sstype": "SS_Area_Saig2", "elements": [element, element]},
+            {"sstype": "SS_SaiPlant_All_Saig2", "elements": [{"sfetype": "SFE_Cmd_private-canary"}]},
+        ])
+        self.assertNotIn("private-canary", json.dumps(data.command_metadata))
+        self.assertNotIn("123456", json.dumps(data.command_metadata))
+        shape, = data.command_metadata["SFE_Cmd_Insert"]
+        self.assertEqual(shape["fields"]["allowedvalues"], {
+            "kind": "json_list", "count": 3, "known_tokens": ["Dis", "Tot"]})
+        self.assertEqual(shape["fields"]["value"], {"kind": "json_dict", "count": 1})
+
+    async def test_reset_request_uses_command_suffix_once(self):
         self.client.connected = True
         self.client._sai_accesscode = Mock(return_value="mock")
         self.client._send_and_wait = AsyncMock(return_value={"type": "response", "function": "doaction"})
         await self.client.async_reset_alarm_memory(42)
-        self.assertEqual(self.client.last_memory_reset, {"variant": "execute", "outcome": "acknowledged"})
+        self.assertEqual(self.client.last_memory_reset, {"variant": "MemResetAll", "outcome": "acknowledged"})
         self.client._send_and_wait.assert_awaited_once_with(
-            "doaction", args=[{"idsf": 42, "sfetype": "SFE_Cmd_MemResetAll", "value": "Execute"}],
+            "doaction", args=[{"idsf": 42, "sfetype": "SFE_Cmd_MemResetAll", "value": "MemResetAll"}],
             params=[{"accesscode": "mock"}])
 
     async def test_hypothetical_memory_reset_response_is_not_a_state_change(self):
-        # Offline transport only. Hardware acceptance of Execute is unverified.
+        # Offline transport only. Hardware acceptance of the suffix is unverified.
         writer = Mock(drain=AsyncMock())
         for msgid, error in enumerate((0, 11), start=1):
             self.client._writer = writer
@@ -146,7 +164,7 @@ class ObservationTests(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaises(api.ByAlarmError):
                     await task
                 self.assertEqual(self.client.last_memory_reset, {
-                    "variant": "execute", "outcome": "rejected", "error_code": 11})
+                    "variant": "MemResetAll", "outcome": "rejected", "error_code": 11})
             else:
                 await task
             self.assertEqual(writer.write.call_count, msgid)
