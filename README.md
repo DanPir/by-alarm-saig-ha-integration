@@ -525,6 +525,28 @@ WebSocket diagnostics do not retain command replies or zone names.
 
 ## Security
 
+### Sharing a VIEW capture
+
+Keep raw exports outside the repository or in the ignored `captures/` folder.
+From the repository root, run the offline helper with Python 3.10+:
+
+```powershell
+python tools/sanitize_capture.py "captures/view.txt"
+```
+
+Review and share only `captures/view.sanitized.json`. Use `-o` for another
+output path. Existing files are never overwritten. The helper accepts JSON
+objects, arrays of frames and text with one complete JSON frame per line
+(including Markdown fences around those lines). Export binary flows as
+text first. Check the skipped count for unsupported lines.
+
+The report preserves frame order, known protocol names, error codes,
+command availability and value shapes. It omits credentials, identifiers,
+names, timestamps and raw values. The sequence can still reveal actions
+and capabilities. Never share raw captures or the proxy CA private key.
+
+### Credential storage
+
 Credentials (including PIN and device password) are stored in the Home
 Assistant configuration like any other integration. No data is sent to
 external services: communication happens directly over the LAN between
