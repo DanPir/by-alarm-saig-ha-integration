@@ -28,7 +28,7 @@ arm_immediate:
 
 arm_with_exclusions:
   name: Arm with temporary exclusions
-  description: Requests area-wide inhibition of open zones. Requires confirmation from the extended dialog.
+  description: Requests area-wide inhibition of open zones. Requires confirmation from the alarm card.
   target:
     entity:
       integration: byalarm_saig

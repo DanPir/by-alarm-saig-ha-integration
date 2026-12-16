@@ -526,26 +526,29 @@ Reloading the integration resets these counters.
 ## Observed zones per arming mode
 
 SAIG2 stores observed zone IDs locally per area and insertion mode. Each
-complete armed snapshot after the exit phase replaces that mode's previous
-membership. Live push requests a fresh snapshot after arming or exit completion.
+complete armed snapshot after the exit phase with no exclusions replaces
+that mode's previous membership. Temporary exclusions, intermediate push
+events and exit delays preserve the last clean profile. A different zone
+layout invalidates it. Live push requests a fresh snapshot after arming or exit completion.
 Polling alone can miss short arm/disarm cycles. A change to partial membership
 may remain invisible until the next successful activation.
 
-In the extended dialog, standard and immediate partial arming check only
+In both the compact card and the extended dialog, standard and immediate
+partial arming check only
 open zones observed in that partial. An empty list skips the prompt. An
 unknown profile falls back to all open zones. While the dialog is open, HA
 continues receiving live updates. Only newly opened zones relevant to the selected
 partial require another decision. A PIR outside the learned partial can
 open or close without invalidating confirmation. If all relevant zones
 clear, the command goes out without requesting exclusions. The panel attribute `zone_aperte_per_parziale` lists
-open candidates by learned partial. The compact card, general badges and
-standard HA arming actions remain unchanged.
+open candidates by learned partial. General badges still show every open
+zone. Standard HA arming actions outside the card remain unchanged.
 
 ## Temporary exclusions when arming (SAIG2, experimental)
 
-In the extended dialog, **Arm normally** sends the selected command without
-requesting exclusions. **Arm with exclusions** is a separate choice for
-Full or a partial when a relevant zone is open and the panel advertises
+The compact card and extended dialog show the selected mode name and
+offer **Cancel** or **Arm with exclusions** for Full or a partial when
+a relevant zone is open and the panel advertises
 `inhibitZonesAllowed` for that mode. On our test system, enabling **Exclude
 zones** (*Escludi zone*) for the integration user and reloading the integration
 changed this permission from false to true for Full and PAR A. Immediate
@@ -598,7 +601,8 @@ including when live push is unavailable. It never retries a refused command
 automatically. Review the current zones before making another attempt.
 
 Diagnostics include the last ten SAIG2 arming attempts in memory. They
-record modes, counts, timing and outcomes without zone names, identifiers
+distinguish total open counts from relevant counts before sending and at
+reply time. They record modes, timing and outcomes without zone names, identifiers
 or raw replies. A gateway acknowledgement alone does not confirm arming.
 
 ## Known limitations

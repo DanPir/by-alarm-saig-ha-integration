@@ -113,10 +113,13 @@ class ProfileTests(unittest.TestCase):
         self.assertEqual(select("Tot", {20, 21}), {20, 21})
         profiles.observe(sample("ParA", (False, True)))
         self.assertEqual(select("ParA", {20, 21}), {21})
-        profiles.invalidate(sample().areas[0])
-        self.assertEqual(select("ParA", {20, 21}), {20, 21})
+        excluded = sample()
+        excluded.zones[1].excluded = True
+        profiles.observe(excluded)
+        profiles.observe(dis)
+        self.assertEqual(select("ParA", {20, 21}), {21})
 
-    def test_incomplete_or_ambiguous_never_filters(self):
+    def test_preserve_last_clean_profile_only_for_unchanged_layout(self):
         for issue in ("excluded", "exit", "unknown", "mixed", "layout", "overlap", "empty", "missing"):
             with self.subTest(issue=issue):
                 self.profiles.observe(sample())
@@ -137,7 +140,33 @@ class ProfileTests(unittest.TestCase):
                 if issue == "missing":
                     data.zones[0].exclusion_known = False
                 self.profiles.observe(data, mixed=issue == "mixed")
-                self.assertFalse(self.profiles.data.get("10", {}).get("modes"))
+                expected = {} if issue in ("layout", "overlap") else {"ParA": [5]}
+                self.assertEqual(self.profiles.data.get("10", {}).get("modes", {}), expected)
+                fresh = coord_mod.ZoneProfiles(Mock(), None)
+                fresh.observe(data, mixed=issue == "mixed")
+                self.assertFalse(fresh.data.get("10", {}).get("modes"))
+
+    def test_exclusion_then_restart_keeps_card_and_error_in_sync(self):
+        data = sample()
+        data.zones[0].armed = False
+        data.zones[0].excluded = True
+        self.profiles.observe(data)
+        self.profiles.observe(sample("Dis"))
+        saved = self.store.async_delay_save.call_args.args[0]()
+        coord, (panel,) = setup(sample("Dis"), 10)
+        coord.profiles = coord_mod.ZoneProfiles(Mock(), saved)
+        coord.profiles.observe(coord.data)
+        coord.data.areas[0].insert_modes["ParA"]["inhibitZonesAllowed"] = True
+        attrs = panel.extra_state_attributes
+        self.assertIn("ParA", attrs["exclusion_confirmations"])
+        self.assertEqual(attrs["zone_aperte_per_parziale"]["ParA"], ["Door"])
+        coord.async_arm = AsyncMock(side_effect=api.ByAlarmError(23, "doaction"))
+        with self.assertRaises(HomeAssistantError) as caught:
+            asyncio.run(panel.async_alarm_arm_night())
+        self.assertEqual(caught.exception.translation_placeholders, {"zones": "Door"})
+        record, = coord.arming_attempts
+        self.assertEqual(record["open_at_reply"], 2)
+        self.assertEqual(record["relevant_at_reply"], 1)
 
     def test_partial_warnings_preserve_general_badges(self):
         coord, (panel,) = setup(sample("Dis"), 10)
@@ -168,6 +197,7 @@ class ProfileTests(unittest.TestCase):
             self.assertEqual(record["outcome"], "rejected")
             self.assertEqual(record["open_before"], 1)
             self.assertEqual(record["relevant_before"], 0)
+            self.assertEqual(record["relevant_at_reply"], 0)
             self.assertEqual(record["relevant_observed"], 1)
             self.assertEqual("late_push_ms" in record, push)
             self.assertNotIn("Door", str(record))

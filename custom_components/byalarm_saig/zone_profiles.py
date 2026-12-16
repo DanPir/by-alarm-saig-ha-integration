@@ -32,14 +32,6 @@ class ZoneProfiles:
             self.data = data
             self.store.async_delay_save(lambda: self.data, 1)
 
-    def invalidate(self, area):
-        key = str(area.idsf)
-        record = self.data.get(key)
-        if isinstance(record, dict) and area.insert in record.get("modes", {}):
-            modes = dict(record["modes"])
-            del modes[area.insert]
-            self._publish({**self.data, key: {**record, "modes": modes}})
-
     def observe(self, status, *, mixed=False):
         result = {}
         for area in status.areas:
@@ -52,14 +44,17 @@ class ZoneProfiles:
             saved = previous.get("modes") if isinstance(previous, dict) and previous.get("layout") == layout else None
             modes = {}
             for mode in INSERT_MODES:
-                if mode not in area.insert_modes:
-                    continue
+                # A push, exit delay or temporary exclusion cannot describe the
+                # configured partial. Keep the last clean observation until a
+                # complete, unmodified activation replaces it.
                 ids = saved.get(mode) if isinstance(saved, dict) else None
-                if mode == area.insert:
-                    if (mixed or area.exit_time or area.alarm or not area.exit_known
-                            or any(z.excluded or not z.exclusion_known or z.armed is None for z in zones)):
-                        continue
-                    ids = [z.zone_id for z in zones if z.armed]
+                if (mode == area.insert and not mixed and area.exit_known
+                        and not area.exit_time and not area.alarm
+                        and all(z.exclusion_known and not z.excluded and z.armed is not None
+                                for z in zones)):
+                    observed = [z.zone_id for z in zones if z.armed]
+                    if observed:
+                        ids = observed
                 if isinstance(ids, list) and ids and all(type(i) is int and i in area.zone_ids for i in ids):
                     modes[mode] = ids
             result[key] = {"layout": layout, "modes": modes}

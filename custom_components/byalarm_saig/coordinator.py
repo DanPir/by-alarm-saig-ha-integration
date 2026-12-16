@@ -164,7 +164,6 @@ class ByAlarmCoordinator(DataUpdateCoordinator[SystemStatus]):
         if self.profiles:
             for old, area in zip(self.data.areas, updated.areas):
                 if area.insert in INSERT_MODES and (old.insert != area.insert or old.exit_time != area.exit_time):
-                    self.profiles.invalidate(area)
                     if not area.exit_time and (not self._profile_task or self._profile_task.done()):
                         self._profile_task = self.config_entry.async_create_background_task(
                             self.hass, self._refresh_profiles(), name="byalarm_zone_profiles"

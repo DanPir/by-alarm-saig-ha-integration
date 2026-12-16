@@ -313,7 +313,7 @@ class LiveTests(unittest.IsolatedAsyncioTestCase):
         self.client.async_get_status = AsyncMock(return_value=sample("ParA", (False, True)))
         co.async_request_refresh = AsyncMock(side_effect=co._async_update_data)
         self.client.on_event(event(10, Insert="ParA", ExitTimeBuzzer="True"))
-        self.assertNotIn("ParA", co.profiles.data["10"]["modes"])
+        self.assertEqual(co.profiles.data["10"]["modes"]["ParA"], [5])
         self.assertIsNone(co._profile_task)
         with patch.object(asyncio, "sleep", new_callable=AsyncMock):
             self.client.on_event(event(10, ExitTimeBuzzer="False"))

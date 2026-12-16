@@ -247,8 +247,7 @@ class ByAlarmPanel(CoordinatorEntity[ByAlarmCoordinator], AlarmControlPanelEntit
             profiles = getattr(self.coordinator, "profiles", None)
             if profiles and self.coordinator.last_update_success:
                 attrs["zone_aperte_per_parziale"] = profiles.partial_warnings(area, zones)
-            if self._entry.options.get(CONF_EXTENDED_DIALOG) is True:
-                attrs["exclusion_confirmations"] = self._exclusion_confirmations()
+            attrs["exclusion_confirmations"] = self._exclusion_confirmations()
             attrs["raw_area_status"] = area.raw_area_status
         attrs["zone_aperte"] = [z.name for z in zones if z.opened]
         attrs["zone_tamper"] = [z.name for z in zones if z.tamper]
@@ -301,8 +300,7 @@ class ByAlarmPanel(CoordinatorEntity[ByAlarmCoordinator], AlarmControlPanelEntit
     async def async_arm_with_exclusions(self, mode: str, immediate: bool, confirmation: str) -> None:
         """One explicit, area-wide request. Never silently retry a refusal."""
         def preview():
-            if (self._entry.options.get(CONF_EXTENDED_DIALOG) is not True
-                    or (immediate and mode not in self._immediate_modes())):
+            if immediate and mode not in self._immediate_modes():
                 return None
             return self._exclusion_previews().get(mode)
 
@@ -527,13 +525,18 @@ class ByAlarmPanel(CoordinatorEntity[ByAlarmCoordinator], AlarmControlPanelEntit
                 _LOGGER.error("Comando rifiutato dal gateway By-alarm: %s", err)
                 if arming_plus and err.function == "doaction" and err.code == 23:
                     attempt["reply_ms"] = round((time.monotonic() - started) * 1000)
-                    attempt["open_at_reply"] = len(self._active_zone_ids())
+                    at_reply = self._active_zone_ids()
+                    attempt["open_at_reply"] = len(at_reply)
+                    attempt["relevant_at_reply"] = len(self._relevant_activity(target, at_reply))
                     raise await self._arm_rejection(observed, target, attempt) from err
             raise
         finally:
             if attempt is not None:
                 attempt.setdefault("reply_ms", round((time.monotonic() - started) * 1000))
-                attempt.setdefault("open_at_reply", len(self._active_zone_ids()))
+                if "open_at_reply" not in attempt:
+                    at_reply = self._active_zone_ids()
+                    attempt["open_at_reply"] = len(at_reply)
+                    attempt["relevant_at_reply"] = len(self._relevant_activity(target, at_reply))
                 if self._observed_open is observed:
                     self._observed_open = None
                 if attempt["outcome"] == "pending":

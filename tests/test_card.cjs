@@ -378,6 +378,14 @@ test("immediate toggle sends only on click and resets on success or rejection", 
         ["byalarm_saig", "arm_immediate", { entity_id: "panel", mode }]);
     }
     assert.equal(nodes["[role=alert]"].textContent, "blocked");
+    const compact = context.bindImmediate({ appendChild() {} }, () => hass, "panel", () => {},
+      true, {}, async state => state === "armed_night" && ({ mode: "ParB", confirmation: "reviewed" }));
+    compact.update();
+    nodes.input.checked = true;
+    nodes.input.onchange();
+    await buttons[1].onclick();
+    assert.deepEqual(JSON.parse(JSON.stringify(calls.at(-1))), ["byalarm_saig", "arm_with_exclusions",
+      { entity_id: "panel", immediate: true, mode: "ParB", confirmation: "reviewed" }]);
   } finally { context.document.createElement = create; }
 });
 
@@ -514,4 +522,41 @@ test("closing one approved zone keeps consent for the remaining zone", async () 
     });
   assert.equal(prompts, 1);
   assert.equal(decision.confirmation, "scope.window");
+});
+
+test("arming title follows language and the configured mode label", () => {
+  assert.equal(context.armingTitle("armed_night", false), "Arming Night");
+  assert.equal(context.armingTitle("armed_night", true), "Inserimento Notte");
+  assert.equal(context.armingTitle("armed_home", true, { armed_home: "Perimetro" }), "Inserimento Perimetro");
+});
+
+test("compact native tile reviews only arming for its own entity", async () => {
+  const { card, attributes } = fixture();
+  card.isConnected = true;
+  card._hass.states.panel.state = "disarmed";
+  Object.assign(attributes, { partial_mode_mapping: { ParB: "armed_night" },
+    available_insert_modes: ["Dis", "ParB", "Tot"] });
+  const calls = [];
+  card._hass.callService = async (...args) => calls.push(args);
+  const local = card._tileHass(card._hass);
+  const args = ["alarm_control_panel", "alarm_arm_night", {}, { entity_id: ["panel"] }];
+  card._reviewCompact = async () => false;
+  await local.callService(...args);
+  assert.equal(calls.length, 0);
+  card._reviewCompact = async state => {
+    assert.equal(state, "armed_night");
+    return { mode: "ParB", confirmation: "checked" };
+  };
+  await local.callService(...args);
+  assert.deepEqual(JSON.parse(JSON.stringify(calls[0])), ["byalarm_saig", "arm_with_exclusions",
+    { entity_id: "panel", immediate: false, mode: "ParB", confirmation: "checked" }]);
+  await local.callService("alarm_control_panel", "alarm_disarm", { entity_id: "panel" });
+  await local.callService("alarm_control_panel", "alarm_arm_away", { entity_id: "other" });
+  assert.equal(calls[1][1], "alarm_disarm");
+  assert.equal(calls[2][1], "alarm_arm_away");
+  delete card._reviewCompact;
+  attributes.zone_aperte = ["PIR"];
+  attributes.zone_aperte_per_parziale = { ParB: [] };
+  await local.callService(...args);
+  assert.deepEqual(calls[3], args);
 });
