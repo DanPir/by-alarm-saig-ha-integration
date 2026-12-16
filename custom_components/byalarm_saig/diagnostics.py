@@ -16,6 +16,8 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: ConfigE
     if status and status.saig2:
         report["alarm_memory"] = {
             "last_update_success": coordinator.last_update_success,
+            "last_reset_request": coordinator.ws_observer.client.last_memory_reset,
+            "areas_with_logical_id": sum(a.has_logical_area_id for a in status.areas),
             "areas_with_memory": sum(AREA_STATE_MEMORY in a.area_states for a in status.areas),
             "zones_with_memory": sum(z.alarm_info == ZONE_ALARM_MEMORY for z in status.zones),
             "areas_with_last_alarm": sum(bool(a.zone_alarms) for a in status.areas),

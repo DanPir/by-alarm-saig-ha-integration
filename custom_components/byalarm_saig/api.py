@@ -68,6 +68,7 @@ DISARM_COMMAND = ("SFE_Cmd_Dis", "Dis")
 # {"mode": "Tot"/"Dis"/"ParA".., "special": attivazione immediata, "forced", "inhibitZones"}
 # (stesso formato dell'app Vimar VIEW). I modi ammessi per il codice utente stanno in SFE_AvailableInsertMode.
 SAIG2_INSERT_COMMAND = "SFE_Cmd_Insert"
+MEMORY_RESET_VALUE = "Execute"
 ZONE_ALARM_MEMORY = "Memory"  # valore di SFE_State_AlarmInfo per una zona con allarme in memoria
 # SFE_State_AreaStatus (By-alarm Plus): elenco con "Burglar" (intrusione), "Technical" (tecnico), "Memory"
 AREA_STATE_MEMORY = "Memory"
@@ -129,6 +130,7 @@ class AreaStatus:
     area_states: list = field(default_factory=list)  # Saig2: SFE_State_AreaStatus, es. ["Burglar", "Memory"]
     raw_insert_state: str | None = None
     raw_area_status: str | None = None
+    has_logical_area_id: bool = False
 
 
 @dataclass
@@ -377,6 +379,7 @@ class ByAlarmClient:
         self._pending: dict[str, asyncio.Future] = {}
         self.ws_sessions = 0
         self.matched_responses = 0
+        self.last_memory_reset: dict | None = None
         self.ws_counts: Counter[str] = Counter()
         # Only runtime clients opt in. Validation and reauthentication never subscribe.
         self.push_enabled = push_enabled
@@ -996,6 +999,7 @@ class ByAlarmClient:
                     status.saig2 = True
                 raw_insert_state = get_elem(elements, "SFE_State_Insert")
                 raw_area_status = get_elem(elements, "SFE_State_AreaStatus")
+                logical_id = get_elem(elements, "SFE_State_AreaId")
                 insert = raw_insert_state or "Dis"
                 try:
                     zone_ids = json.loads(get_elem(elements, "SFE_State_Zones") or "[]")
@@ -1019,6 +1023,7 @@ class ByAlarmClient:
                     status=get_elem(elements, "SFE_State_Status") or raw_area_status or "",
                     raw_insert_state=raw_insert_state,
                     raw_area_status=raw_area_status,
+                    has_logical_area_id=type(logical_id) in (str, int) and str(logical_id).isdecimal(),
                     zone_alarms=zone_alarms,
                     zone_ids=zone_ids,
                     alarm=sstype == "SS_Area_Saig2" and _saig2_area_alarm(area_states, zone_alarms, insert),
@@ -1061,12 +1066,21 @@ class ByAlarmClient:
         # Experimental: Execute is documented for ActiveScene, not MemResetAll.
         if not self.connected:
             raise ByAlarmConnectionError("Gateway disconnected")
-        reply = await self._send_and_wait(
-            "doaction", args=[{"idsf": target, "sfetype": "SFE_Cmd_MemResetAll", "value": "Execute"}],
-            params=[{"accesscode": self._sai_accesscode()}],
-        )
+        code = self._sai_accesscode()
+        attempt = {"variant": "execute" if MEMORY_RESET_VALUE == "Execute" else "other",
+                   "outcome": "unknown"}
+        self.last_memory_reset = attempt
+        try:
+            reply = await self._send_and_wait(
+                "doaction", args=[{"idsf": target, "sfetype": "SFE_Cmd_MemResetAll", "value": MEMORY_RESET_VALUE}],
+                params=[{"accesscode": code}],
+            )
+        except ByAlarmError as err:
+            attempt.update(outcome="rejected", error_code=err.code)
+            raise
         if reply.get("type") != "response" or reply.get("function") != "doaction":
             raise ByAlarmConnectionError("Unexpected reset reply")
+        attempt["outcome"] = "acknowledged"
 
     async def async_arm(self, mode: str, area_idsf: int) -> None:
         if mode not in ARM_COMMANDS:

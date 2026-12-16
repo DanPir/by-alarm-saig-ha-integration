@@ -71,6 +71,7 @@ class ObservationTests(unittest.IsolatedAsyncioTestCase):
         report = await export(hass, entry)
         self.assertNotIn("private-canary", json.dumps(report))
         self.assertEqual(report["alarm_memory"], {
+            "last_reset_request": None, "areas_with_logical_id": 0,
             "last_update_success": True, "areas_with_memory": 1, "zones_with_memory": 1,
             "areas_with_last_alarm": 1,
             "reset_enable_samples": {},
@@ -124,6 +125,7 @@ class ObservationTests(unittest.IsolatedAsyncioTestCase):
         self.client._sai_accesscode = Mock(return_value="mock")
         self.client._send_and_wait = AsyncMock(return_value={"type": "response", "function": "doaction"})
         await self.client.async_reset_alarm_memory(42)
+        self.assertEqual(self.client.last_memory_reset, {"variant": "execute", "outcome": "acknowledged"})
         self.client._send_and_wait.assert_awaited_once_with(
             "doaction", args=[{"idsf": 42, "sfetype": "SFE_Cmd_MemResetAll", "value": "Execute"}],
             params=[{"accesscode": "mock"}])
@@ -131,7 +133,7 @@ class ObservationTests(unittest.IsolatedAsyncioTestCase):
     async def test_hypothetical_memory_reset_response_is_not_a_state_change(self):
         # Offline transport only. Hardware acceptance of Execute is unverified.
         writer = Mock(drain=AsyncMock())
-        for msgid, error in enumerate((0, 1), start=1):
+        for msgid, error in enumerate((0, 11), start=1):
             self.client._writer = writer
             self.client._closing = False
             self.client.connected = True
@@ -143,6 +145,8 @@ class ObservationTests(unittest.IsolatedAsyncioTestCase):
             if error:
                 with self.assertRaises(api.ByAlarmError):
                     await task
+                self.assertEqual(self.client.last_memory_reset, {
+                    "variant": "execute", "outcome": "rejected", "error_code": 11})
             else:
                 await task
             self.assertEqual(writer.write.call_count, msgid)

@@ -88,6 +88,14 @@ unverified. Working SAIG2 Insert requests target an area using `idsf`;
 their value contains mode and options, with no embedded area ID.
 No fallback write is sent.
 
+The test reported after the Execute change again showed error 11 in the
+dialog. The diagnostics from that build did not identify the attempted
+value. The global discovery value is unrelated to the outgoing value.
+New diagnostics include the last request variant and transport outcome
+since integration setup. An acknowledgement does not prove memory cleared.
+The count of areas reporting a numeric AreaId does not establish that
+MemResetAll accepts an area identifier.
+
 The SystemFunction 1.9.1 changelog (entry 1.4.9) mentions an `enable`
 tag for this command. Earlier diagnostics checked only `enabled` among
 these two spellings. Check `enable_present` alongside `flags.enable` to
