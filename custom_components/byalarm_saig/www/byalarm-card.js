@@ -495,6 +495,14 @@ function bindImmediate(parent, getHass, id, onActive, compact = false) {
   const dom = host.attachShadow({ mode: "open" });
   dom.innerHTML = `
     <style>
+      /* In the dialog both sets of actions share the native controls' grid row. */
+      ${compact ? "" : `
+        :host(:not([hidden])) { display:contents }
+        section:not(:empty) { grid-area:1 / 1; align-self:center; margin:16px 0; padding:0;
+          display:grid; grid-template-columns:repeat(auto-fit,minmax(92px,1fr)); gap:6px }
+        label { grid-area:2 / 1 }
+        [role=alert] { grid-area:3 / 1 }
+      `}
       label, section { display:flex; align-items:center; gap:8px; padding:4px 12px }
       label { justify-content:space-between; cursor:pointer; font-size:14px; min-height:32px;
         padding-bottom:8px; color:var(--primary-text-color) }
@@ -666,7 +674,8 @@ function openByAlarmDialog(root, id, openNative) {
         border-radius:50%; background:var(--card-background-color); font-size:21px;
         font-variant-numeric:tabular-nums }
       ha-icon { color:var(--accent); --mdc-icon-size:38px }
-      #controls { display:grid; grid-template-columns:repeat(auto-fit,minmax(92px,1fr)); gap:6px; margin:16px 0 }
+      #immediate { display:grid; grid-template-columns:minmax(0,1fr) }
+      #controls { grid-area:1 / 1; display:grid; grid-template-columns:repeat(auto-fit,minmax(92px,1fr)); gap:6px; margin:16px 0 }
       #controls button { background:var(--secondary-background-color); color:inherit;
         display:grid; justify-items:center; align-content:center; gap:4px; padding:10px 4px; overflow-wrap:anywhere }
       #controls button:hover:not(:disabled) { box-shadow:inset 0 0 0 2px var(--primary-color) }
@@ -692,7 +701,7 @@ function openByAlarmDialog(root, id, openNative) {
       <header><strong id="name"></strong><button id="close" autofocus>×</button></header>
       <div id="status" role="status"></div>
       <div id="ring"><div id="center"><ha-icon></ha-icon><div id="time"></div></div></div>
-      <div id="controls"></div><div id="immediate"></div><div id="error" role="alert"></div><div id="summary"></div>
+      <div id="immediate"><div id="controls"></div></div><div id="error" role="alert"></div><div id="summary"></div>
       <div id="reset-result" role="status"></div>
       <div id="reset" hidden>
         <button id="reset-start"></button>
@@ -704,7 +713,8 @@ function openByAlarmDialog(root, id, openNative) {
   const dialog = $("dialog");
   let timer, last, language, sending = false, controlsKey;
   const immediate = bindImmediate($("#immediate"), () => sending ? null : root.hass, id, active => {
-    $("#controls").style.display = active ? "none" : "";
+    $("#controls").style.visibility = active ? "hidden" : "";
+    $("#controls").inert = active;
   });
   const reset = $("#reset");
   const updateReset = bindMemoryReset(reset, () => sending ? null : byAlarmPanel(root.hass, id), async () => {
