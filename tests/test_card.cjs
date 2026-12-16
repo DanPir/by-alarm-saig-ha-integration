@@ -400,6 +400,8 @@ test("tile, immediate actions and toggle share one HA card in both states", asyn
     attachShadow() { return { querySelector: key => nodes[key] }; }
   });
   const tile = element("tile");
+  const captures = {};
+  tile.addEventListener = (name, handler, capture) => { if (capture) captures[name] = handler; };
   tile.setConfig = config => { tile.config = config; };
   context.window.loadCardHelpers = async () => ({ createCardElement: async () => tile });
   context.document.createElement = element;
@@ -411,6 +413,7 @@ test("tile, immediate actions and toggle share one HA card in both states", asyn
     card._hass = { states: { panel: { state: "disarmed", attributes: {
       available_insert_modes: ["Tot"], immediate_insert_modes: ["Tot"] } } } };
     await card._buildCard();
+    assert.ok(captures.click && captures["value-changed"]);
     const [surface] = card.children;
     assert.equal(surface.tag, "ha-card");
     assert.equal(surface.children[0], tile);
@@ -573,6 +576,53 @@ test("arming title follows language and the configured mode label", () => {
   assert.equal(context.armingTitle("armed_night", false), "Arming Night");
   assert.equal(context.armingTitle("armed_night", true), "Inserimento Notte");
   assert.equal(context.armingTitle("armed_home", true, { armed_home: "Perimetro" }), "Inserimento Perimetro");
+});
+
+test("compact option stops native dispatch and reviews only the relevant door", async t => {
+  const { card, attributes, buttons, list, dialog, push } = livePromptFixture(t);
+  attributes.available_insert_modes = ["Dis", "ParA", "Tot"];
+  const calls = [];
+  card._hass.callService = async (...args) => calls.push(args);
+  let stopped = 0;
+  const event = { type: "click", composedPath: () => [{}, { id: "option-armed_night" }],
+    stopImmediatePropagation() { stopped++; }, preventDefault() {} };
+  const pending = card._compactSelection(event);
+  assert.equal(stopped, 1);
+  assert.ok(dialog.open);
+  assert.deepEqual(list.names, ["Door"]);
+  await card._compactSelection({ ...event, type: "value-changed", detail: { value: "armed_night" } });
+  assert.equal(stopped, 2);
+  assert.equal(calls.length, 0);
+  buttons[2].onclick();
+  await pending;
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][1], "arm_with_exclusions");
+  push([], undefined);
+  await card._compactSelection(event);
+  assert.equal(calls[1][1], "alarm_arm_night");
+});
+
+test("compact rejection after a late push needs a fresh explicit decision", async t => {
+  const { card, attributes, buttons, dialog, push } = livePromptFixture(t);
+  attributes.available_insert_modes = ["Dis", "ParA"];
+  push([], undefined);
+  let calls = 0;
+  card._hass.callService = async () => {
+    calls++;
+    push(["Door"], "late");
+    throw new Error("Panel rejected arming (error 23)");
+  };
+  const args = ["alarm_control_panel", "alarm_arm_night", { entity_id: "panel" }];
+  const pending = card._armCompact("panel", "armed_night", args);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(dialog.open);
+  buttons[0].onclick();
+  await pending;
+  assert.equal(calls, 1);
+  push([], undefined);
+  card._hass.callService = async () => { calls++; throw new Error("error 23"); };
+  await assert.rejects(card._armCompact("panel", "armed_night", args), /error 23/);
+  assert.equal(calls, 2);
 });
 
 test("compact native tile reviews only arming for its own entity", async () => {

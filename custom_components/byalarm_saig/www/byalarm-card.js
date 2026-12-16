@@ -45,12 +45,65 @@ class ByAlarmCard extends HTMLElement {
     return labels;
   }
 
-  _reviewCompact(state) {
+  _reviewCompact(state, requirePrompt = false) {
     const id = this._config.entity;
     return confirmPartialAttempt(
       () => this.isConnected && this._config.entity === id && this._hass.states[id], state,
-      read => askAboutZones(this, read, state, this._hass.language?.startsWith("it"), this._config.labels)
+      read => askAboutZones(this, read, state, this._hass.language?.startsWith("it"), this._config.labels),
+      requirePrompt
     );
+  }
+
+  async _compactSelection(event) {
+    // HA can route actions through the dashboard instead of the tile's hass.
+    // Capture the option before the native feature handles the selection.
+    const state = event.type === "click"
+      ? event.composedPath().find(node => node.id?.startsWith("option-armed_"))?.id.slice(7)
+      : event.detail?.value;
+    const id = this._config.entity;
+    const panel = this._hass?.states[id];
+    if (!state || state === "disarmed" || panel?.state !== "disarmed" ||
+        !panel.attributes.partial_mode_mapping || !byAlarmModes(panel).includes(state)) return;
+    event.stopImmediatePropagation();
+    event.preventDefault();
+    try {
+      await this._armCompact(id, state, ["alarm_control_panel", alarmActions[state][0], { entity_id: id }]);
+    } catch (error) {
+      const message = error.message || (this._hass.language?.startsWith("it") ? "Comando rifiutato" : "Command rejected");
+      this.dispatchEvent(new CustomEvent("hass-notification", {
+        bubbles: true, composed: true, detail: { message }
+      }));
+    }
+  }
+
+  async _armCompact(id, state, args) {
+    if (this._reviewing) return;
+    this._reviewing = true;
+    try {
+      const valid = () => {
+        const latest = this._hass.states[id];
+        return this.isConnected && this._config.entity === id &&
+          latest?.state === "disarmed" && byAlarmModes(latest).includes(state);
+      };
+      const send = decision => decision === true ? this._hass.callService(...args) :
+        this._hass.callService("byalarm_saig", "arm_with_exclusions",
+          { entity_id: id, immediate: false, ...decision });
+      const decision = await this._reviewCompact(state);
+      if (!decision || !valid()) return;
+      try {
+        return await send(decision);
+      } catch (error) {
+        // A zone push can arrive after the tap. Never retry automatically.
+        if (decision !== true || !valid() ||
+            !(/^arm_rejected_(late|active)_zones$/.test(error.translation_key) ||
+              /\berrore? 23\b/i.test(error.message))) throw error;
+        const choice = await this._reviewCompact(state, true);
+        if (choice == null) throw error;
+        if (choice && valid()) return await send(choice);
+      }
+    } finally {
+      this._reviewing = false;
+    }
   }
 
   _tileHass(hass) {
@@ -67,19 +120,7 @@ class ByAlarmCard extends HTMLElement {
           (Array.isArray(entity) ? entity.length !== 1 || entity[0] !== id : entity !== id) ||
           panel?.state !== "disarmed" || !byAlarmModes(panel).includes(state))
         return hass.callService(...args);
-      if (this._reviewing) return;
-      this._reviewing = true;
-      try {
-        const decision = await this._reviewCompact(state);
-        const latest = this._hass.states[id];
-        if (!decision || !this.isConnected || this._config.entity !== id ||
-            latest?.state !== "disarmed" || !byAlarmModes(latest).includes(state)) return;
-        if (decision === true) return await this._hass.callService(...args);
-        return await this._hass.callService("byalarm_saig", "arm_with_exclusions",
-          { entity_id: id, immediate: false, ...decision });
-      } finally {
-        this._reviewing = false;
-      }
+      return this._armCompact(id, state, args);
     }};
   }
 
@@ -94,6 +135,9 @@ class ByAlarmCard extends HTMLElement {
         features: [{ type: "alarm-modes" }],
       };
       this._innerCard = await helpers.createCardElement(tile);
+      for (const type of ["click", "value-changed"]) {
+        this._innerCard.addEventListener(type, event => this._compactSelection(event), true);
+      }
       if (this._hass) this._innerCard.hass = this._tileHass(this._hass);
 
       this.innerHTML = "";
@@ -606,12 +650,12 @@ function askAboutZones(parent, read, state, it, labels) {
   });
 }
 
-async function confirmPartialAttempt(getPanel, state, ask) {
+async function confirmPartialAttempt(getPanel, state, ask, requirePrompt = false) {
   const panel = getPanel();
   if (!panel) return false;
   const partial = state === "armed_away" ? "Tot" :
     partialKeys.find(key => panel.attributes.partial_mode_mapping?.[key] === state);
-  if (!partial || panel.state !== "disarmed") return true;
+  if (!partial || panel.state !== "disarmed") return requirePrompt ? null : true;
   const read = () => {
     const current = getPanel();
     if (current?.state !== "disarmed") return null;
@@ -627,7 +671,7 @@ async function confirmPartialAttempt(getPanel, state, ask) {
   };
   const initial = read();
   if (!initial) return false;
-  if (!initial.names.length || (partial === "Tot" && !initial.token)) return true;
+  if (!initial.names.length || (partial === "Tot" && !initial.token)) return requirePrompt ? null : true;
   const approved = await ask(read);
   if (!approved || approved.key !== read()?.key) return false;
   if (!approved.names.length) return true;
