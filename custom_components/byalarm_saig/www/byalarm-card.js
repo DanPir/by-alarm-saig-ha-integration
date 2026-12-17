@@ -559,6 +559,13 @@ const alarmActions = {
   armed_custom_bypass: ["alarm_arm_custom_bypass", "mdi:shield-half-full", "Custom bypass", "Bypass personalizzato"],
 };
 
+function byAlarmModeIcon(state, icons) {
+  if (Object.hasOwn(alarmActions, state)) return icons?.[state] ?? alarmActions[state][1];
+  if (state === "triggered") return "mdi:shield-alert";
+  if (["arming", "disarming", "pending"].includes(state)) return "mdi:shield-half-full";
+  return "mdi:shield-check";
+}
+
 const partialKeys = ["ParA", "ParB", "ParC", "ParD"];
 
 function armingTitle(state, it, labels) {
@@ -764,7 +771,7 @@ function bindImmediate(parent, getHass, id, onActive, compact = false, icons, re
       button.type = "button";
       button.disabled = sending;
       const icon = document.createElement("ha-icon");
-      icon.icon = icons?.[state] ?? alarmActions[state][1];
+      icon.icon = byAlarmModeIcon(state, icons);
       icon.ariaHidden = "true";
       const text = document.createElement("span");
       text.textContent = alarmActions[state][it ? 3 : 2] + (it ? " subito" : " now");
@@ -868,7 +875,7 @@ function bindMemoryReset(box, currentPanel, send, italian = () => false) {
   return update;
 }
 
-function openByAlarmDialog(root, id, openNative, labels) {
+function openByAlarmDialog(root, id, openNative, labels, icons) {
   const host = document.createElement("div");
   const shadow = host.attachShadow({ mode: "open" });
   // Static markup only. All gateway-provided strings go through textContent.
@@ -938,7 +945,7 @@ function openByAlarmDialog(root, id, openNative, labels) {
   const immediate = bindImmediate($("#immediate"), () => sending ? null : root.hass, id, active => {
     $("#controls").style.visibility = active ? "hidden" : "";
     $("#controls").inert = active;
-  }, false, undefined, review);
+  }, false, icons, review);
   const reset = $("#reset");
   const updateReset = bindMemoryReset(reset, () => sending ? null : byAlarmPanel(root.hass, id), async () => {
     sending = true;
@@ -982,11 +989,11 @@ function openByAlarmDialog(root, id, openNative, labels) {
       const controls = $("#controls");
       controls.replaceChildren();
       for (const mode of modes) {
-        const [service, icon, en, italian] = alarmActions[mode];
+        const [service, , en, italian] = alarmActions[mode];
         const button = document.createElement("button");
         button.type = "button";
         button.innerHTML = "<ha-icon></ha-icon><span></span>";
-        button.querySelector("ha-icon").icon = icon;
+        button.querySelector("ha-icon").icon = byAlarmModeIcon(mode, icons);
         button.querySelector("span").textContent = it ? italian : en;
         button.setAttribute("aria-pressed", String(mode === panel.state));
         button.disabled = sending || mode === panel.state || panel.state === "disarming";
@@ -1042,12 +1049,9 @@ function openByAlarmDialog(root, id, openNative, labels) {
     $("#close").ariaLabel = it ? "Chiudi" : "Close";
     $("#native").textContent = it ? "Apri pannello nativo" : "Open native panel";
     $("#status").textContent = hass.formatEntityState?.(panel) || panel.state;
-    const alarm = panel.state === "triggered";
-    const busy = ["arming", "disarming", "pending"].includes(panel.state);
     $("#ring").style.setProperty("--track", tone === "split"
       ? `linear-gradient(to right, ${alarmTones.opened} 50%, ${alarmTones.excluded} 50%)` : tone);
-    shield.icon = alarm ? "mdi:shield-alert" : panel.state === "disarmed" ?
-      "mdi:shield-off-outline" : busy ? "mdi:shield-half-full" : "mdi:shield-check";
+    shield.icon = byAlarmModeIcon(panel.state, icons);
     paintByAlarmShield(shield, tone);
     const summary = $("#summary");
     summary.replaceChildren();
@@ -1129,7 +1133,7 @@ function handleByAlarmDialog(event) {
   try {
     const previous = byAlarmDialog;
     const card = event.composedPath().find(node => node instanceof ByAlarmCard && node._config?.entity === id);
-    byAlarmDialog = openByAlarmDialog(root, id, openNative, card?._config.labels);
+    byAlarmDialog = openByAlarmDialog(root, id, openNative, card?._config.labels, card?._config.icons);
     previous?.close();
     event.stopImmediatePropagation();
     event.preventDefault();

@@ -11,6 +11,44 @@ instrumentazione runtime con Frida, e decifratura dello storage locale di
 View Pro (DPAPI + AES). Lavoro svolto in una lunghissima sessione di chat con
 Claude (claude.ai) - questo file ne è il riassunto tecnico.
 
+## Aggiornamento SAIG2 del 17 dicembre 2026
+
+Il ramo `feature/zone-exclusions` prosegue il lavoro di
+`feature/immediate-activation` (PR #12). La PR delle esclusioni è ancora
+da aprire in bozza per il collaudo. Le note storiche sotto descrivono
+anche versioni precedenti del progetto.
+
+- Il coordinator combina polling e live push opzionale. Il countdown
+  della card è una stima basata sul tempo configurato. Termina quando
+  la centrale segnala la fine dell'uscita, anche anticipata dalla chiusura
+  di una porta. Il comando Immediate richiede `specialAllowed`.
+- `zone_profiles.py` conserva localmente le zone osservate per area e
+  modalità. Una lettura completa a inserimento concluso e senza esclusioni
+  aggiorna il profilo. Dopo modifiche alla configurazione, inserire ogni
+  parziale senza esclusioni e attendere un aggiornamento completo.
+  In assenza del profilo si considerano tutte le zone aperte. In
+  `zone_aperte_per_parziale` una lista vuota indica un profilo noto
+  senza aperture pertinenti.
+- La card compatta e il dialog esteso mostrano le aperture pertinenti
+  alla modalità scelta. I badge di zona restano globali per l'area.
+  La conferma si aggiorna con lo stato HA e abilita l'inserimento
+  normale quando si chiude l'ultima zona pertinente. Un errore 23 può
+  precedere il push. La card compatta può riproporre la conferma senza
+  ritentare automaticamente. Diagnostica in `arming_options.recent_attempts`.
+- `arm_with_exclusions` richiede conferma e `inhibitZonesAllowed`.
+  Prima dell'invio si rileggono stato, permessi e aperture pertinenti.
+  `inhibitZones` vale per l'intera area, come in VIEW Android. Controllare
+  le esclusioni effettive dopo l'inserimento. `forced` resta falso.
+- In `www/byalarm-card.js`, `byAlarmModeIcon` sceglie la stessa icona per
+  il badge centrale e i pulsanti normali e immediati del dialog esteso.
+  Usa lo stato HA risultante dalla mappatura dei parziali A-D e le icone
+  YAML della card di origine. Allarme e transizioni hanno simboli dedicati.
+
+Verifiche offline con ciascun `python tests/test_*.py` eseguito separatamente
+e `node --test tests/test_card.cjs`. Su impianto reale sono stati provati
+Tot e ParA, incluso ParA con PIR attivo fuori dal profilo. ParB-D restano
+coperti da test offline. Verificare anche la resa delle icone in HA.
+
 ## Struttura del repository
 
 ```

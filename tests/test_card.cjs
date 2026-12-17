@@ -572,6 +572,22 @@ test("a panel state change closes the active review", async t => {
   assert.equal(dialog.open, false);
 });
 
+test("extended badge and controls share mode icons and preserve alarm and transition symbols", () => {
+  const expected = {
+    disarmed: "mdi:shield-off-outline", armed_away: "mdi:lock",
+    armed_night: "mdi:weather-night", armed_home: "mdi:home",
+    armed_vacation: "mdi:airplane", armed_custom_bypass: "mdi:shield-half-full",
+  };
+  for (const [mode, icon] of Object.entries(expected)) {
+    assert.equal(context.byAlarmModeIcon(mode), icon);
+    assert.equal(context.byAlarmModeIcon(mode, { [mode]: "mdi:star" }), "mdi:star");
+  }
+  for (const state of ["arming", "disarming", "pending"]) {
+    assert.equal(context.byAlarmModeIcon(state), "mdi:shield-half-full");
+  }
+  assert.equal(context.byAlarmModeIcon("triggered", { triggered: "mdi:star" }), "mdi:shield-alert");
+});
+
 test("arming title follows language and the configured mode label", () => {
   assert.equal(context.armingTitle("armed_night", false), "Arming Night");
   assert.equal(context.armingTitle("armed_night", true), "Inserimento Notte");
