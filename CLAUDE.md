@@ -13,15 +13,21 @@ Claude (claude.ai) - questo file ne è il riassunto tecnico.
 
 ## Aggiornamento SAIG2 del 17 dicembre 2026
 
-Il ramo `feature/zone-exclusions` prosegue il lavoro di
-`feature/immediate-activation` (PR #12). La PR delle esclusioni è ancora
-da aprire in bozza per il collaudo. Le note storiche sotto descrivono
-anche versioni precedenti del progetto.
+La [PR #13](https://github.com/DanPir/by-alarm-saig-ha-integration/pull/13)
+è stata aperta in bozza da `feature/zone-exclusions` verso `DanPir/master`.
+Testa verificata il 17/12: `dfdbe0a`, inclusa l'icona della scheda estesa.
+La base upstream è ancora `0b92418` (v0.9.10). La sequenza delle PR è
+#9 (countdown e dialog esteso), #11 (memoria), #12 (Immediate) e #13
+(esclusioni). Per isolare il lavoro della #13 confrontare con
+`feature/immediate-activation`. Non aprire un'altra PR per questo ramo.
 
 - Il coordinator combina polling e live push opzionale. Il countdown
   della card è una stima basata sul tempo configurato. Termina quando
   la centrale segnala la fine dell'uscita, anche anticipata dalla chiusura
   di una porta. Il comando Immediate richiede `specialAllowed`.
+- Il reset memoria è stato verificato su singola area dal dialog HA.
+  Richiede il permesso di ripristino e verifica lo stato dopo il comando.
+  Disponibile anche come pulsante HA. Ambito multi-area da verificare.
 - `zone_profiles.py` conserva localmente le zone osservate per area e
   modalità. Una lettura completa a inserimento concluso e senza esclusioni
   aggiorna il profilo. Dopo modifiche alla configurazione, inserire ogni
@@ -44,10 +50,16 @@ anche versioni precedenti del progetto.
   Usa lo stato HA risultante dalla mappatura dei parziali A-D e le icone
   YAML della card di origine. Allarme e transizioni hanno simboli dedicati.
 
-Verifiche offline con ciascun `python tests/test_*.py` eseguito separatamente
-e `node --test tests/test_card.cjs`. Su impianto reale sono stati provati
-Tot e ParA, incluso ParA con PIR attivo fuori dal profilo. ParB-D restano
-coperti da test offline. Verificare anche la resa delle icone in HA.
+**Collaudo in corso.** Superati 192 test Python (file `tests/test_*.py`
+eseguiti separatamente) e 32 test della card (`node --test tests/test_card.cjs`).
+Su impianto reale provati Tot e ParA, incluso ParA con PIR attivo fuori
+dal profilo. ParB-D coperti solo offline. Tenere la #13 in bozza durante
+alcuni giorni di uso quotidiano. Verificare le icone in HA, la persistenza
+dei profili dopo reload, i push durante la conferma su entrambe le card e
+le esclusioni effettive prima e dopo il disinserimento. In caso di errore
+23 confrontare `open_before`, `relevant_before`, `late_push_ms` e
+`inhibit_requested`. Ricontrollare le dipendenze prima della review.
+M7 (registro eventi) resta in fase di ricerca. Le note sotto sono storiche.
 
 ## Struttura del repository
 
