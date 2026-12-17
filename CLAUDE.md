@@ -21,7 +21,8 @@ custom_components/byalarm_saig/   integrazione Home Assistant (HACS-ready)
   const.py
   coordinator.py                  DataUpdateCoordinator, polling ogni 30s
                                    (+ push opzionale e riconnessione)
-  push.py                         applica le notifiche changestatus (Plus)
+  push.py                         applica le notifiche changestatus
+                                   (SAIG originale e Plus)
   sensor.py                       batteria comunicatore GSM (Plus)
   ws_observer.py, diagnostics.py  contatori per la diagnostica scaricabile
   partial_modes.py                mappa parziali A-D -> modi HA (Plus)
@@ -318,6 +319,14 @@ poi user se l'attach viene rifiutato).
 22. [APERTO] PR #13 (esclusioni temporanee): in bozza di Mauxx91, da rivedere
     dopo il rebase su master. Chiesto: test che le nuove azioni siano
     rifiutate sulla SAIG originale e niente modifiche a questo file (fatto).
+
+19. [IN PROVA] Aggiornamenti in tempo reale anche sulla SAIG originale:
+    stessa iscrizione `register`/`changestatus` della Plus, con i blocchi
+    della SAIG (`SS_Area`: `SFE_State_Insert`; `SS_Zone`: flag delle zone;
+    `SS_Service_Saig`: stato generale). Se il gateway rifiuta la richiesta
+    estesa si riprova con area + zone aperte; se rifiuta anche quella resta
+    il polling. Le opzioni dell'integrazione sulla SAIG mostrano solo
+    l'interruttore del push. Da verificare sul gateway reale.
 
 ## Sicurezza / cose a cui fare attenzione
 

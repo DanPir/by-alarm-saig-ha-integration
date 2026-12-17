@@ -179,6 +179,7 @@ class SystemStatus:
     saig2: bool = False  # By-alarm Plus: i campi generali qui sopra non esistono, vedi anomalies/devices
     anomalies: dict = field(default_factory=dict)  # SFE_State_* di SS_SaiPlant_ControlUnitAnomalies -> valore
     anomalies_idsf: int | None = None
+    service_idsf: int | None = None  # SAIG originale: blocco SS_Service_Saig (aggiornamenti push)
     devices: list = field(default_factory=list)
     lines: list = field(default_factory=list)  # linee di attivazione (By-alarm Plus)
     communicator_batteries: dict[int, int | None] = field(default_factory=dict)
@@ -275,6 +276,7 @@ def _make_ssl_context() -> ssl.SSLContext:
 MAX_WS_MESSAGE_BYTES = 16 * 1024 * 1024
 BASE_SUBSCRIPTION_FIELDS = {
     "SS_Area_Saig2": ("SFE_State_Insert", "SFE_State_AreaStatus", "SFE_State_ExitTimeBuzzer"),
+    "SS_Area": ("SFE_State_Insert",),  # SAIG originale
     "SS_Zone": ("SFE_State_Opened",),
 }
 
@@ -289,8 +291,21 @@ ANOMALY_FIELDS = tuple("SFE_State_" + name for name in (
     "BatteryDisconnected", "BatteryShortCircuit", "BatteryInefficiency",
     "PSTNNoLine", "GSMNoLine", "GSMJamming", "SomeDeviceBatteryLow",
 ))
+# SS_Service_Saig (SAIG originale): stato generale dell'impianto -> attributo di SystemStatus
+SERVICE_FIELDS = {
+    "SFE_State_Maintenance": "maintenance",
+    "SFE_State_AreaArmed": "area_armed",
+    "SFE_State_AreaAlarm": "area_alarm",
+    "SFE_State_AreaAlarmMemory": "area_alarm_memory",
+    "SFE_State_ZoneMask": "zone_mask",
+    "SFE_State_ZoneTamper": "zone_tamper",
+    "SFE_State_DeviceTamperAlarm": "device_tamper_alarm",
+    "SFE_State_DeviceTamperAlarmMemory": "device_tamper_alarm_memory",
+}
 SUBSCRIPTION_FIELDS = {
     "SS_Area_Saig2": (*BASE_SUBSCRIPTION_FIELDS["SS_Area_Saig2"], "SFE_State_ZoneAlarm"),
+    "SS_Area": BASE_SUBSCRIPTION_FIELDS["SS_Area"],
+    "SS_Service_Saig": tuple(SERVICE_FIELDS),
     "SS_Zone": (*ZONE_FLAGS, "SFE_State_AlarmInfo"),
     "SS_SaiPlant_ControlUnitAnomalies": ANOMALY_FIELDS,
     "SS_SaiPlant_Keyboard": ("SFE_State_DeviceTamper",),
@@ -813,9 +828,9 @@ class ByAlarmClient:
         )
         check_session()
         status = self._parse_sai_discovery(resp["result"])
-        if not status.saig2 and self.subscription_status == "waiting":
-            self.subscription_status = "unsupported"
-        if status.saig2 and self.subscription_status == "waiting":
+        # stesso meccanismo register/changestatus su SAIG originale e By-alarm Plus: si chiedono
+        # solo i campi trovati nella discovery; se il gateway rifiuta, resta il polling
+        if self.subscription_status == "waiting":
             await self._register_subscription(resp["result"])
             check_session()
         return status
@@ -976,6 +991,7 @@ class ByAlarmClient:
                 ))
 
             elif sstype == "SS_Service_Saig":
+                status.service_idsf = block.get("idsf")
                 status.maintenance = get_elem(elements, "SFE_State_Maintenance") == "On"
                 status.area_armed = get_elem(elements, "SFE_State_AreaArmed") == "True"
                 status.area_alarm = get_elem(elements, "SFE_State_AreaAlarm") == "True"

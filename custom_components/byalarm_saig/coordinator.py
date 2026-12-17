@@ -126,7 +126,7 @@ class ByAlarmCoordinator(DataUpdateCoordinator[SystemStatus]):
                 self._capture_session = client.ws_sessions
             self._capture.update(changes)
         if (client.subscription_status != "accepted" or self._published_session != client.ws_sessions
-                or not self.last_update_success or not self.saig2):
+                or not self.last_update_success or self.data is None):
             counts["deferred"] += 1
             return
         updated = merge_changes(self.data, changes)
@@ -187,7 +187,7 @@ class ByAlarmCoordinator(DataUpdateCoordinator[SystemStatus]):
                     if not self.client.connected or session != self.client.ws_sessions:
                         raise ByAlarmConnectionError("Session changed during recovery")
                     self.client.ws_counts["recovered_snapshots"] += 1
-            self.ws_observer.live_enabled = self.client.push_enabled and status.saig2
+            self.ws_observer.live_enabled = self.client.push_enabled
             self._published_session = session
             self.ws_observer.snapshot_received()
             return status

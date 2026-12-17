@@ -1,4 +1,4 @@
-"""Validate SAIG2 deltas and apply them to immutable copies of the latest snapshot."""
+"""Validate SAIG/SAIG2 deltas and apply them to immutable copies of the latest snapshot."""
 from __future__ import annotations
 
 import json
@@ -7,6 +7,7 @@ from dataclasses import replace
 from .api import (
     ANOMALY_FIELDS,
     AREA_STATE_MEMORY,
+    SERVICE_FIELDS,
     ZONE_FLAGS,
     ZONE_ALARM_MEMORY,
     SystemStatus,
@@ -16,6 +17,8 @@ from .api import (
 )
 
 Changes = dict[tuple[int, str], str | bool | list[int]]
+# "Int"/"Par": SAIG originale; "ParA".."ParD": By-alarm Plus
+INSERT_STATES = ("Tot", "Dis", "Int", "Par", "ParA", "ParB", "ParC", "ParD")
 
 
 def parse_changes(message: dict, targets: dict[int, list[str]]) -> Changes:
@@ -41,6 +44,13 @@ def parse_changes(message: dict, targets: dict[int, list[str]]) -> Changes:
                 flag = parse_gateway_bool(value)
                 if flag is not None:
                     changes[key, name] = flag
+            elif name == "SFE_State_Maintenance":  # SAIG originale: "On" / "Off"
+                if isinstance(value, str) and value in ("On", "Off"):
+                    changes[key, name] = value == "On"
+            elif name in SERVICE_FIELDS:
+                flag = parse_gateway_bool(value)
+                if flag is not None:
+                    changes[key, name] = flag
             elif name == "SFE_State_AlarmInfo" or name in ANOMALY_FIELDS:
                 if isinstance(value, str) and value in ("Idle", "Alarm", "Memory"):
                     changes[key, name] = value
@@ -55,7 +65,7 @@ def parse_changes(message: dict, targets: dict[int, list[str]]) -> Changes:
                 ):
                     changes[key, name] = list(value)
             elif name == "SFE_State_Insert":
-                if isinstance(value, str) and value in ("Tot", "Dis", "ParA", "ParB", "ParC", "ParD"):
+                if isinstance(value, str) and value in INSERT_STATES:
                     changes[key, name] = value
             elif name == "SFE_State_AreaStatus" and isinstance(value, str):
                 if len(value) <= 256 and value.startswith("[") and value.endswith("]"):
@@ -69,7 +79,7 @@ def parse_changes(message: dict, targets: dict[int, list[str]]) -> Changes:
 
 def merge_changes(status: SystemStatus, changes: Changes) -> SystemStatus:
     """Update all fields of one notification together, preserving unrelated data."""
-    if not changes or not status.saig2:
+    if not changes:
         return status
     zones = list(status.zones)
     areas = list(status.areas)
@@ -104,13 +114,22 @@ def merge_changes(status: SystemStatus, changes: Changes) -> SystemStatus:
         if isinstance(raw, str):
             updated = replace(updated, raw_area_status=raw, area_states=_parse_area_states(raw),
                               status=raw if area.status == area.raw_area_status else area.status)
-        if updated != area:
+        if updated != area and status.saig2:
             # Never reuse stale zone history on an insertion-only event.
             if isinstance(alarms, list):
                 updated = replace(updated, alarm=_saig2_area_alarm(updated.area_states, alarms, updated.insert))
             elif updated.area_states != area.area_states or insert == "Dis":
                 updated = replace(updated, alarm=_saig2_area_alarm(updated.area_states, [], updated.insert))
+        if updated != area:
             areas[index] = updated
+    service = {attr: changes[status.service_idsf, name] for name, attr in SERVICE_FIELDS.items()
+               if (status.service_idsf, name) in changes}
+    if not status.saig2:
+        # SAIG originale: lo stato generale arriva da SS_Service_Saig, non dalle aree
+        changed = service and any(getattr(status, attr) != value for attr, value in service.items())
+        if areas == status.areas and zones == status.zones and not changed:
+            return status
+        return replace(status, areas=areas, zones=zones, **service)
     if (areas == status.areas and zones == status.zones
             and devices == status.devices and anomalies == status.anomalies):
         return status

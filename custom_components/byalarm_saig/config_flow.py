@@ -205,16 +205,16 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
 
 class ByAlarmOptionsFlow(config_entries.OptionsFlowWithReload):
-    """Configure SAIG2 updates and native partial modes."""
+    """Configure real-time updates (all gateways) and SAIG2 native partial modes."""
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> FlowResult:
         entry = self.config_entry
         coordinator = self.hass.data.get(DOMAIN, {}).get(entry.entry_id)
         if coordinator is None or not coordinator.last_update_success:
             return self.async_abort(reason="unavailable")
-        partials = available_partials(coordinator.data)
-        if not coordinator.data or not coordinator.data.saig2:
-            return self.async_abort(reason="not_saig2")
+        if not coordinator.data:
+            return self.async_abort(reason="unavailable")
+        partials = available_partials(coordinator.data)  # vuoto sulla SAIG originale: solo il push
 
         current = entry.options.get(CONF_PARTIAL_MODES, DEFAULT_MODES)
         errors = {}
@@ -248,10 +248,11 @@ class ByAlarmOptionsFlow(config_entries.OptionsFlowWithReload):
         enabled = (user_input or entry.options).get(CONF_LIVE_PUSH, DEFAULT_LIVE_PUSH)
         fields = {vol.Required(key, default=values[key]): vol.In(choices) for key in partials}
         fields[vol.Required(CONF_LIVE_PUSH, default=enabled)] = bool
-        seconds = (user_input or entry.options).get(CONF_EXIT_SECONDS, 0)
-        fields[vol.Required(CONF_EXIT_SECONDS, default=seconds)] = int
-        extended = (user_input or entry.options).get(CONF_EXTENDED_DIALOG, False)
-        fields[vol.Required(CONF_EXTENDED_DIALOG, default=extended)] = bool
+        if coordinator.data.saig2:  # conto alla rovescia e pannello esteso: solo By-alarm Plus
+            seconds = (user_input or entry.options).get(CONF_EXIT_SECONDS, 0)
+            fields[vol.Required(CONF_EXIT_SECONDS, default=seconds)] = int
+            extended = (user_input or entry.options).get(CONF_EXTENDED_DIALOG, False)
+            fields[vol.Required(CONF_EXTENDED_DIALOG, default=extended)] = bool
         return self.async_show_form(
             step_id="init",
             data_schema=vol.Schema(fields),

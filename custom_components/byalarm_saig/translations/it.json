@@ -25,8 +25,8 @@
   "options": {
     "step": {
       "init": {
-        "title": "Impostazioni By-alarm Plus",
-        "description": "Lo stato completo viene verificato ogni 30 secondi. Scegli una modalità diversa per ogni parziale, valida per tutte le aree. Se scegli la modalità di un parziale nascosto, le due modalità si scambiano. Verifica le automazioni dopo le modifiche.",
+        "title": "Impostazioni By-alarm",
+        "description": "Lo stato completo viene verificato ogni 30 secondi. Sulla By-alarm Plus scegli una modalità diversa per ogni parziale, valida per tutte le aree. Se scegli la modalità di un parziale nascosto, le due modalità si scambiano. Verifica le automazioni dopo le modifiche.",
         "data": {
           "ParA": "Parziale A",
           "ParB": "Parziale B",
@@ -34,7 +34,7 @@
           "ParD": "Parziale D",
           "exit_delay_seconds": "Tempo di uscita stimato in secondi (0 disattiva il conto alla rovescia)",
           "extended_dialog": "Usa il pannello esteso By-alarm, i colori dello scudo e i badge",
-          "live_push": "Abilita aggiornamenti in tempo reale (solo By-alarm Plus / SAIG2)"
+          "live_push": "Abilita aggiornamenti in tempo reale"
         }
       }
     },
@@ -44,7 +44,6 @@
     },
     "abort": {
       "unavailable": "Dati del gateway non disponibili.",
-      "not_saig2": "Queste impostazioni richiedono un gateway By-alarm Plus.",
       "modes_changed": "Modalità disponibili cambiate. Riapri le opzioni."
     }
   },

@@ -328,5 +328,68 @@ class LiveTests(unittest.IsolatedAsyncioTestCase):
             await c.disconnect()
 
 
+class OriginalSaigLiveTests(unittest.IsolatedAsyncioTestCase):
+    """SAIG originale: SS_Area / SS_Service_Saig invece dei blocchi Saig2."""
+
+    def blocks(self, insert="Dis", opened=False, alarm="False"):
+        return [
+            {"sstype": "SS_Service_Saig", "idsf": 6, "elements": [
+                {"sfetype": "SFE_State_Maintenance", "value": "Off"},
+                {"sfetype": "SFE_State_AreaArmed", "value": "False"},
+                {"sfetype": "SFE_State_AreaAlarm", "value": alarm}]},
+            {"sstype": "SS_Area", "idsf": 5, "name": "Casa", "elements": [
+                {"sfetype": "SFE_State_Insert", "value": insert}]},
+            zone(20, 1, "Window", opened),
+            zone(21, 2, "Door"),
+        ]
+
+    async def asyncSetUp(self):
+        client = self.client = make_client(True)
+        client._send_and_wait = AsyncMock(return_value=OK)
+        await client._register_subscription(self.blocks())
+        self.assertEqual(client.subscription_status, "accepted")
+        observer = coord_mod.WebSocketObserver(client)
+        entry = SimpleNamespace(options={const.CONF_LIVE_PUSH: True})
+        co = self.co = coord_mod.ByAlarmCoordinator(object(), entry, client, 5, observer)
+        co.data = status(self.blocks())
+        self.assertFalse(co.data.saig2)
+        co._published_session = 1
+        co.last_update_success = True
+        co.async_update_listeners = Mock()
+
+    def test_zone_area_and_service_updates(self):
+        self.client.on_event(event(20, Opened="True"))
+        self.assertTrue(self.co.data.zones[0].opened)
+        self.assertFalse(self.co.data.zones[1].opened)
+        for mode in ("Tot", "Int", "Par", "Dis"):
+            self.client.on_event(event(5, Insert=mode))
+            self.assertEqual(self.co.data.areas[0].insert, mode)
+            self.assertEqual(self.co.data.areas[0].armed, mode != "Dis")
+        self.client.on_event(event(6, AreaAlarm="True", Maintenance="On"))
+        self.assertTrue(self.co.data.area_alarm)
+        self.assertTrue(self.co.data.maintenance)
+        self.assertEqual(self.co.async_update_listeners.call_count, 6)
+
+    def test_invalid_and_duplicate_values_are_ignored(self):
+        old = self.co.data
+        self.client.on_event(event(5, Insert="ParA?"))
+        self.client.on_event(event(6, AreaAlarm="maybe", Maintenance="Maybe"))
+        self.client.on_event(event(20, Opened="False"))
+        self.client.on_event(event(6, AreaAlarm="False"))
+        self.assertIs(self.co.data, old)
+        self.co.async_update_listeners.assert_not_called()
+
+    def test_arm_confirmed_by_push(self):
+        self.co._confirm_targets[5] = "Tot"
+        self.client.on_event(event(5, Insert="Tot"))
+        self.assertNotIn(5, self.co._confirm_targets)
+        self.assertEqual(self.co.ws_observer.live_counts["confirmations"], 1)
+
+    async def test_live_stays_enabled_after_poll(self):
+        self.client.async_get_status = AsyncMock(return_value=status(self.blocks(insert="Int")))
+        await self.co._async_update_data()
+        self.assertTrue(self.co.ws_observer.live_enabled)
+
+
 if __name__ == "__main__":
     unittest.main()

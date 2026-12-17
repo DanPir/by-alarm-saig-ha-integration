@@ -63,7 +63,6 @@ class SubscriptionTests(unittest.IsolatedAsyncioTestCase):
     async def test_disabled_legacy_and_no_targets(self):
         for enabled, blocks, expected in (
             (False, [AREA, ZONE], "disabled"),
-            (True, [ZONE], "unsupported"),
             (True, [{"sstype": "SS_Area_Saig2", "idsf": 10, "elements": []}], "no_targets"),
         ):
             client = make_client(enabled)
@@ -71,6 +70,45 @@ class SubscriptionTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(client._send_and_wait.await_count, 3)
             self.assertFalse(client.subscription_targets)
             self.assertEqual(client.subscription_status, expected)
+
+    async def test_original_saig_registers_its_own_blocks(self):
+        legacy_area = {"sstype": "SS_Area", "idsf": 5, "elements": [
+            {"sfetype": "SFE_State_Insert", "value": "Dis"}, {"sfetype": "SFE_State_Status", "value": "x"}]}
+        service = {"sstype": "SS_Service_Saig", "idsf": 6, "elements": [
+            {"sfetype": "SFE_State_Maintenance", "value": "Off"},
+            {"sfetype": "SFE_State_AreaAlarm", "value": "False"},
+            {"sfetype": "SFE_Cmd_Something", "value": ""}]}
+        client = make_client()
+        status = await self.poll(client, blocks=[service, legacy_area, ZONE])
+        self.assertFalse(status.saig2)
+        self.assertEqual(status.service_idsf, 6)
+        self.assertEqual(client._send_and_wait.await_args.kwargs["args"], [
+            {"idsf": 6, "sfetype": ["SFE_State_Maintenance", "SFE_State_AreaAlarm"]},
+            {"idsf": 5, "sfetype": ["SFE_State_Insert"]},
+            {"idsf": 20, "sfetype": ["SFE_State_Opened"]},
+        ])
+        self.assertEqual(client.subscription_status, "accepted")
+
+    async def test_original_saig_rejection_falls_back_to_area_and_zone(self):
+        legacy_area = {"sstype": "SS_Area", "idsf": 5, "elements": [{"sfetype": "SFE_State_Insert", "value": "Dis"}]}
+        service = {"sstype": "SS_Service_Saig", "idsf": 6, "elements": [
+            {"sfetype": "SFE_State_AreaAlarm", "value": "False"}]}
+        client = make_client()
+        client._send_and_wait = AsyncMock(side_effect=[{}, {}, {"result": [service, legacy_area, ZONE]},
+                                                       api.ByAlarmError(7, "register"), OK])
+        with patch.object(api.asyncio, "sleep", new_callable=AsyncMock):
+            status = await client.async_get_status()
+        self.assertEqual(status.areas[0].insert, "Dis")
+        self.assertTrue(client.subscription_fallback)
+        self.assertEqual(client.subscription_targets, {5: ["SFE_State_Insert"], 20: ["SFE_State_Opened"]})
+        self.assertEqual(client.subscription_status, "accepted")
+
+    async def test_original_saig_rejection_keeps_polling(self):
+        legacy_area = {"sstype": "SS_Area", "idsf": 5, "elements": [{"sfetype": "SFE_State_Insert", "value": "Tot"}]}
+        client = make_client()
+        status = await self.poll(client, api.ByAlarmError(2, "register"), blocks=[legacy_area, ZONE])
+        self.assertEqual(status.areas[0].insert, "Tot")
+        self.assertEqual(client.subscription_status, "rejected")
 
     async def test_cancelled_registration_recovers_on_next_discovery(self):
         client = make_client()
