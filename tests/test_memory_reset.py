@@ -24,6 +24,18 @@ class ResetTests(unittest.TestCase):
         self.send = self.coord.client.async_reset_alarm_memory
         self.coord.async_refresh = AsyncMock()
 
+    def test_original_saig_rejects_reset_without_gateway_calls(self):
+        self.coord.data = status([
+            {"sstype": "SS_Area", "idsf": 10, "name": "A", "elements": [
+                {"sfetype": "SFE_State_Insert", "value": "Dis"}]},
+            {"sstype": "SS_Service_Saig", "elements": []},
+        ])
+        self.assertFalse(self.coord.data.saig2)
+        with self.assertRaises(HomeAssistantError):
+            asyncio.run(self.panel.async_reset_alarm_memory())
+        self.coord.async_refresh.assert_not_awaited()
+        self.send.assert_not_awaited()
+
     def refreshes(self, *states):
         pending = iter(states)
         def refresh():
