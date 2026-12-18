@@ -193,6 +193,13 @@ class TestSensorsSaig2(unittest.TestCase):
         self.assertEqual((m._attr_translation_key, m._attr_translation_placeholders), ("zone_masked", {"zone": "Zona 5"}))
         self.assertFalse(m._attr_entity_registry_enabled_default)
 
+    def test_memory_category_is_specific_to_each_gateway(self):
+        key = "D_area_alarm_memory"
+        plus_sensor = setup(status(plus()))[key]
+        original = setup(status([{"sstype": "SS_Service_Saig", "elements": []}]))[key]
+        self.assertEqual(original.entity_description.entity_category, EntityCategory.DIAGNOSTIC)
+        self.assertIsNone(plus_sensor.entity_description.entity_category)
+
     def test_allarme_in_memoria_dalle_zone(self):
         blocks = plus()
         for b in blocks:

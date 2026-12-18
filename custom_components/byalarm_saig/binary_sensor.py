@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Callable
 
 from homeassistant.components.binary_sensor import (
@@ -50,6 +50,8 @@ async def async_setup_entry(
     # aree) e "Allarme in memoria" (dalle zone); al loro posto anomalie centrale e tamper di tastiere/espansioni.
     for description in SYSTEM_SENSORS:
         if not saig2 or description.key in ("area_alarm", "area_alarm_memory"):
+            if saig2 and description.key == "area_alarm_memory":
+                description = replace(description, entity_category=None)
             entities.append(ByAlarmSystemSensor(coordinator, entry, duid, description))
 
     if status:
@@ -89,6 +91,7 @@ SYSTEM_SENSORS: tuple[SystemSensorDescription, ...] = (
         translation_key="area_alarm_memory",
         name="Allarme in memoria",
         device_class=BinarySensorDeviceClass.PROBLEM,
+        entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=lambda status: status.area_alarm_memory,
     ),
     SystemSensorDescription(
