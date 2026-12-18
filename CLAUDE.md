@@ -319,14 +319,19 @@ poi user se l'attach viene rifiutato).
 22. [APERTO] PR #13 (esclusioni temporanee): in bozza di Mauxx91, da rivedere
     dopo il rebase su master. Chiesto: test che le nuove azioni siano
     rifiutate sulla SAIG originale e niente modifiche a questo file (fatto).
-
-19. [IN PROVA] Aggiornamenti in tempo reale anche sulla SAIG originale:
+23. [FATTO, branch feat/live-push-original-saig] Aggiornamenti in tempo reale anche sulla SAIG originale:
     stessa iscrizione `register`/`changestatus` della Plus, con i blocchi
     della SAIG (`SS_Area`: `SFE_State_Insert`; `SS_Zone`: flag delle zone;
     `SS_Service_Saig`: stato generale). Se il gateway rifiuta la richiesta
     estesa si riprova con area + zone aperte; se rifiuta anche quella resta
     il polling. Le opzioni dell'integrazione sulla SAIG mostrano solo
-    l'interruttore del push. Da verificare sul gateway reale.
+    l'interruttore del push. Verificato il 2026-12-18 sulla SAIG di Seresam
+    (HA 2026.12.2): registrazione accettata al primo tentativo, 9 target,
+    8 eventi `SFE_State_Opened` applicati. Nessun campo di `SS_Service_Saig`
+    richiesto su quel gateway (probabilmente il blocco non ha un `idsf`
+    intero): lo stato generale resta col polling. Poi inserimento e
+    disinserimento: 2 eventi `SFE_State_Insert` e 8 `SFE_State_Excluded`
+    validati, 18 eventi applicati in tutto, nessuna riconnessione.
 
 ## Sicurezza / cose a cui fare attenzione
 
