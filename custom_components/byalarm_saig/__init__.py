@@ -11,6 +11,7 @@ from homeassistant.const import CONF_HOST, CONF_PIN, CONF_USERNAME, EVENT_HOMEAS
 from homeassistant.core import Event, HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.loader import async_get_integration
+from homeassistant.helpers import service
 
 from .api import CLIENT_PROFILE_AUTO, ByAlarmAuthError, ByAlarmClient, ByAlarmConnectionError
 from .const import (
@@ -31,7 +32,7 @@ from .ws_observer import WebSocketObserver
 
 _LOGGER = logging.getLogger(__name__)
 
-PLATFORMS: list[Platform] = [Platform.ALARM_CONTROL_PANEL, Platform.BINARY_SENSOR, Platform.SENSOR]
+PLATFORMS: list[Platform] = [Platform.ALARM_CONTROL_PANEL, Platform.BINARY_SENSOR, Platform.BUTTON, Platform.SENSOR]
 
 CARD_URL_PATH = "/byalarm_saig/byalarm-card.js"
 _CARD_RESOURCE = f"{DOMAIN}_card_resource"
@@ -111,6 +112,14 @@ async def _async_ensure_lovelace_resource(hass: HomeAssistant, resource_url: str
             await resources.async_update_item(existing["id"], {"url": resource_url})
     except Exception as err:  # noqa: BLE001
         _LOGGER.warning("Impossibile aggiornare la risorsa Lovelace della card: %s", err)
+
+
+async def async_setup(hass: HomeAssistant, config: dict) -> bool:
+    service.async_register_platform_entity_service(
+        hass, DOMAIN, "reset_alarm_memory", entity_domain=Platform.ALARM_CONTROL_PANEL,
+        schema={}, func="async_reset_alarm_memory",
+    )
+    return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:

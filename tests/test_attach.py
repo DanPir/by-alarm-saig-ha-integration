@@ -275,9 +275,10 @@ def load_init_module():
             CONF_HOST="host", CONF_PIN="pin", CONF_USERNAME="username",
             EVENT_HOMEASSISTANT_STARTED="homeassistant_started",
             Platform=SimpleNamespace(ALARM_CONTROL_PANEL="alarm_control_panel", BINARY_SENSOR="binary_sensor",
-                               SENSOR="sensor"),
+                               BUTTON="button", SENSOR="sensor"),
         ),
         "homeassistant.loader": SimpleNamespace(async_get_integration=AsyncMock()),
+        "homeassistant.helpers": SimpleNamespace(service=Mock()),
         "homeassistant.core": SimpleNamespace(Event=object, HomeAssistant=object, callback=lambda f: f),
     }
     with patch.dict(sys.modules, modules):
@@ -286,6 +287,14 @@ def load_init_module():
 
 class LegacyEntryTests(unittest.IsolatedAsyncioTestCase):
     """Entries created before the "Account type" option have no client_profile."""
+
+    async def test_memory_reset_action(self):
+        init = load_init_module()
+        hass = object()
+        self.assertTrue(await init.async_setup(hass, {}))
+        init.service.async_register_platform_entity_service.assert_called_once_with(
+            hass, const.DOMAIN, "reset_alarm_memory", entity_domain="alarm_control_panel",
+            schema={}, func="async_reset_alarm_memory")
 
     async def setup_with(self, data):
         init = load_init_module()

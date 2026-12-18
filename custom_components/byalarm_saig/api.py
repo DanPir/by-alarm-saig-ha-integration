@@ -80,6 +80,7 @@ ERROR_MESSAGES = {
     6: "Tipo di richiesta non valido",
     7: "Argomenti della richiesta malformati",
     10: "Dati non validi per il comando richiesto",
+    11: "Valore dell'elemento non valido",
     16: "Errore di sessione",
     21: "Password del dispositivo non valida",
     23: "Blocco di sistema: il pannello rifiuta il comando in queste condizioni "
@@ -128,6 +129,7 @@ class AreaStatus:
     area_states: list = field(default_factory=list)  # Saig2: SFE_State_AreaStatus, es. ["Burglar", "Memory"]
     raw_insert_state: str | None = None
     raw_area_status: str | None = None
+    logical_area_id: int | None = None
 
 
 @dataclass
@@ -180,6 +182,17 @@ class SystemStatus:
     devices: list = field(default_factory=list)
     lines: list = field(default_factory=list)  # linee di attivazione (By-alarm Plus)
     communicator_batteries: dict[int, int | None] = field(default_factory=dict)
+    memory_reset_target: int | None = None
+    memory_reset_all_enabled: bool | None = None
+
+
+def _logical_area_id(value: object) -> int | None:
+    if type(value) not in (str, int):
+        return None
+    text = str(value)
+    if not (1 <= len(text) <= 10 and text.isascii() and text.isdecimal()):
+        return None
+    return int(text) or None
 
 
 def _battery_percentage(value: object) -> int | None:
@@ -351,6 +364,7 @@ class ByAlarmClient:
         self._pending: dict[str, asyncio.Future] = {}
         self.ws_sessions = 0
         self.matched_responses = 0
+        self.last_memory_reset: dict | None = None
         self.ws_counts: Counter[str] = Counter()
         # Only runtime clients opt in. Validation and reauthentication never subscribe.
         self.push_enabled = push_enabled
@@ -906,15 +920,28 @@ class ByAlarmClient:
             device_tamper_alarm=False, device_tamper_alarm_memory=False,
         )
 
+        reset_seen = False
         for block in blocks:
             sstype = block.get("sstype")
             elements = block.get("elements", [])
-
             # By-alarm Plus: il gateway usa "SS_SaiPlant_All_Saig2" e "SS_Area_Saig2" al posto di
             # "SS_Service_Saig" e "SS_Area". SS_SaiPlant_All_Saig2 contiene solo comandi (MuteAll,
             # MemResetAll): gli stati generali stanno in ControlUnitAnomalies, Keyboard ed Expansion.
             if sstype == "SS_SaiPlant_All_Saig2":
                 status.saig2 = True
+                for element in elements or ():
+                    if not isinstance(element, dict) or element.get("sfetype") != "SFE_Cmd_MemResetAll":
+                        continue
+                    # Duplicate descriptors make the target ambiguous.
+                    if reset_seen:
+                        status.memory_reset_target = None
+                        status.memory_reset_all_enabled = None
+                        break
+                    reset_seen = True
+                    target = block.get("idsf")
+                    if type(target) is int and target > 0:
+                        status.memory_reset_target = target
+                    status.memory_reset_all_enabled = parse_gateway_bool(element.get("enable"))
 
             elif sstype == "SS_SaiPlant_ControlUnitAnomalies":
                 status.saig2 = True
@@ -960,6 +987,7 @@ class ByAlarmClient:
                     status.saig2 = True
                 raw_insert_state = get_elem(elements, "SFE_State_Insert")
                 raw_area_status = get_elem(elements, "SFE_State_AreaStatus")
+                logical_id = get_elem(elements, "SFE_State_AreaId")
                 insert = raw_insert_state or "Dis"
                 try:
                     zone_ids = json.loads(get_elem(elements, "SFE_State_Zones") or "[]")
@@ -983,6 +1011,7 @@ class ByAlarmClient:
                     status=get_elem(elements, "SFE_State_Status") or raw_area_status or "",
                     raw_insert_state=raw_insert_state,
                     raw_area_status=raw_area_status,
+                    logical_area_id=_logical_area_id(logical_id),
                     zone_alarms=zone_alarms,
                     zone_ids=zone_ids,
                     alarm=sstype == "SS_Area_Saig2" and _saig2_area_alarm(area_states, zone_alarms, insert),
@@ -1020,6 +1049,28 @@ class ByAlarmClient:
             args=[{"idsf": idsf, "sfetype": sfetype, "value": value}],
             params=[{"accesscode": code}],
         )
+
+    async def async_reset_alarm_memory(self, target: int, area_id: int) -> None:
+        """VIEW sends a JSON array encoded as a string to the global block."""
+        if type(area_id) is not int or area_id <= 0:
+            raise ValueError("Invalid logical area ID")
+        if not self.connected:
+            raise ByAlarmConnectionError("Gateway disconnected")
+        code = self._sai_accesscode()
+        attempt = {"variant": "logical_area_list",
+                   "outcome": "unknown"}
+        self.last_memory_reset = attempt
+        try:
+            reply = await self._send_and_wait(
+                "doaction", args=[{"idsf": target, "sfetype": "SFE_Cmd_MemResetAll", "value": json.dumps([area_id])}],
+                params=[{"accesscode": code}],
+            )
+        except ByAlarmError as err:
+            attempt.update(outcome="rejected", error_code=err.code)
+            raise
+        if reply.get("type") != "response" or reply.get("function") != "doaction":
+            raise ByAlarmConnectionError("Unexpected reset reply")
+        attempt["outcome"] = "acknowledged"
 
     async def async_arm(self, mode: str, area_idsf: int) -> None:
         if mode not in ARM_COMMANDS:

@@ -85,6 +85,24 @@ class LiveTests(unittest.IsolatedAsyncioTestCase):
         self.client.on_event(event(20, AlarmInfo="Idle"))
         self.assertFalse(self.co.data.area_alarm or self.co.data.area_alarm_memory)
 
+    async def test_memory_reset_without_rearming(self):
+        from itertools import permutations
+
+        for order in permutations(("area", "zone", "last")):
+            with self.subTest(order=order):
+                await self.register_extended()
+                self.client.on_event(event(10, Insert="Dis", AreaStatus="[Memory]", ZoneAlarm="[1]"))
+                self.client.on_event(event(20, AlarmInfo="Memory"))
+                self.assertTrue(self.co.data.area_alarm_memory)
+                self.assertEqual(self.co.data.areas[0].zone_alarms, [1])
+                updates = {"area": event(10, AreaStatus="[]"), "zone": event(20, AlarmInfo="Idle"),
+                           "last": event(10, ZoneAlarm="[]")}
+                for key in order:
+                    self.client.on_event(updates.pop(key))
+                    self.assertEqual(self.co.data.area_alarm_memory, "area" in updates or "zone" in updates)
+                    self.assertEqual(self.co.data.areas[0].zone_alarms, [1] if "last" in updates else [])
+                    self.assertEqual(self.co.data.areas[0].insert, "Dis")
+
     async def test_bad_values_do_not_clear_state(self):
         await self.register_extended()
         self.client.on_event(event(10, ZoneAlarm=[1]))

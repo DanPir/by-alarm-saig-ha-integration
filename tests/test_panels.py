@@ -321,10 +321,13 @@ class TestPanels(unittest.TestCase):
 
     def test_dialog_marker_is_opt_in(self):
         data = status([area(10, "A", "Dis", "[1]")])
+        data.memory_reset_all_enabled = True
         _, (panel,) = setup(data, 10)
+        self.assertNotIn("memory_reset_all_enabled", panel.extra_state_attributes)
         self.assertNotIn("byalarm_extended_dialog", panel.extra_state_attributes)
         _, (panel,) = setup(data, 10, {"extended_dialog": True, "exit_delay_seconds": 75})
         self.assertTrue(panel.extra_state_attributes["byalarm_extended_dialog"])
+        self.assertTrue(panel.extra_state_attributes["memory_reset_all_enabled"])
         self.assertEqual(panel.extra_state_attributes["estimated_exit_duration"], 75)
 
     def test_exit_estimate_poll_after_command_and_early_end(self):

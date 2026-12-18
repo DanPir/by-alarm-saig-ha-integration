@@ -16,6 +16,64 @@ const context = {
 vm.runInNewContext(fs.readFileSync(path.join(__dirname,
   "../custom_components/byalarm_saig/www/byalarm-card.js"), "utf8"), context);
 
+test("reset requires current memory, explicit enable and disarmed state", () => {
+  const attributes = { memory_reset_available: true, allarme_in_memoria: true };
+  const panel = { state: "disarmed", attributes };
+  assert.equal(context.canResetMemory(panel), true);
+  for (const flag of [null, false, undefined, "True"]) {
+    assert.equal(context.canResetMemory({ ...panel, attributes: {
+      ...attributes, memory_reset_available: flag } }), false);
+  }
+  assert.equal(context.canResetMemory({ ...panel, state: "triggered" }), false);
+  assert.equal(context.canResetMemory({ ...panel, attributes: {
+    memory_reset_available: true, zone_ultimo_allarme: ["A"] } }), false);
+});
+
+test("blocked reset stays visible, explains why and rejects stale clicks", () => {
+  const nodes = {};
+  const box = { querySelector: key => nodes[key] = { focus() {} } };
+  const panel = { state: "disarmed", attributes: {
+    allarme_in_memoria: true, memory_reset_available: true } };
+  const update = context.bindMemoryReset(box, () => panel, () => assert.fail("unexpected write"), () => true);
+  update();
+  panel.attributes.memory_reset_available = false;
+  nodes["#reset-start"].onclick();
+  panel.attributes.memory_reset_blocker = "disabled";
+  update();
+  assert.equal(box.hidden, false);
+  assert.equal(nodes["#reset-start"].disabled, true);
+  assert.match(nodes["[role=status]"].textContent, /disabilitato/);
+  panel.attributes.memory_reset_available = true;
+  update();
+  assert.equal(nodes["#reset-start"].disabled, false);
+  assert.equal(nodes["[role=status]"].textContent, "");
+  panel.attributes.allarme_in_memoria = false;
+  update();
+  assert.equal(box.hidden, true);
+});
+
+test("one tap resets memory and a second tap cannot duplicate a pending request", async () => {
+  const nodes = {};
+  const box = { querySelector: key => nodes[key] = {} };
+  let panel = { state: "disarmed", attributes: {
+    zone_in_memoria: ["A"], memory_reset_available: true } };
+  let sends = 0;
+  const update = context.bindMemoryReset(box, () => panel, () => sends++);
+  update();
+  const button = nodes["#reset-start"];
+  const first = button.onclick();
+  assert.equal(sends, 1);
+  update();
+  assert.equal(button.disabled, true);
+  await button.onclick();
+  await first;
+  assert.equal(sends, 1);
+  assert.equal(button.disabled, false);
+  panel = null;
+  update();
+  assert.equal(box.hidden, true);
+});
+
 test("device controls and dashboard use the same dialog, preserving other views", () => {
   const entityId = "alarm_control_panel.demo";
   const target = (detail, type = "hass-more-info") => context.byAlarmDialogTarget({ detail, type });

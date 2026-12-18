@@ -31,7 +31,7 @@ Follow the panel's exit phase even when the estimate disagrees. Clear
 estimates on disarm or session loss. If the start was missed, display
 the phase without inventing a remaining time. Keep polling unchanged.
 
-## Exclusions and command permissions
+## M6 - Exclusions and command permissions
 
 Push and polling both reported SFE_State_Excluded. Temporary exclusions
 cleared on disarm in the observed cycles. Confirm other exclusion types
@@ -41,6 +41,19 @@ Treat zone exclusion, forced arming and immediate activation as separate
 features. Discovery of SFE_Cmd_Inclusion alone does not establish write
 permission. The mapping between View options and the protocol flags
 remains unverified. Never silently retry a rejected command.
+
+Check whether each zone's `SFE_Cmd_Inclusion` descriptor exposes the
+`enable` flag observed in M5. This is still unverified. For read-only
+diagnostics, count descriptors by flag state (absent, unrecognized,
+false, true) without exporting zone names, identifiers or raw values.
+
+Compare fresh snapshots for the same zone and operating state with
+only the **Exclude zones** permission changed. Separately check whether
+the flag varies with zone state while permissions stay fixed. Keep
+`SFE_State_Excluded` separate from command availability. Until scope and
+semantics are verified, keep exclusions read-only. A future control
+should require an explicit true flag for the selected zone and user
+confirmation. Verify the resulting state through push or polling.
 
 ## Battery and fault reporting
 
@@ -53,6 +66,32 @@ delivery for this field remains unverified.
 Keep communicator readings, panel battery faults and the aggregate
 SomeDeviceBatteryLow indication distinct. A general fault indication
 does not identify a specific device or provide a battery percentage.
+
+## M5 - Alarm memory
+
+Verified on a single-area SAIG2 installation with VIEW and Home Assistant.
+Discovery advertises `SFE_Cmd_MemResetAll` on `SS_SaiPlant_All_Saig2`.
+The target is the plant function ID. The value is a JSON string containing
+an array of one integer from `SFE_State_AreaId`. Never derive it from the
+area function ID or a zone number. Multi-area scope remains unverified.
+
+The observed `enable` flag followed the System recovery permission and
+remained true after clearing memory. HA checks the flag and refreshes the
+target before sending one request. Acknowledgement alone does not confirm
+success. In the hardware test, area and zone memory and the last alarm list
+all cleared. Live updates can arrive in any order. ZoneAlarm alone is
+historical and does not indicate current memory.
+
+Diagnostics expose aggregate counts, command enablement and the last
+request outcome. Raw frames, credentials and identifiers stay private.
+
+## M7 - Event log discovery
+
+The same manual describes **View entire log** for keypad access. Whether
+the gateway provides historical events to an authorized client remains
+unknown. Check for a documented read interface before changing permissions.
+Keep live status, alarm memory and historical events separate. Do not infer
+who changed the alarm state from timing alone.
 
 ## Follow-up work
 

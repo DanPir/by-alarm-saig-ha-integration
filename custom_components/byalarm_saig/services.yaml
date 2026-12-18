@@ -1,0 +1,7 @@
+reset_alarm_memory:
+  name: Reset alarm memory (experimental)
+  description: Requests a reset using the logical area ID. Requires one visible SAIG2 area. Multi-area scope is unverified.
+  target:
+    entity:
+      integration: byalarm_saig
+      domain: alarm_control_panel

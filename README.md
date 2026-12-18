@@ -347,7 +347,12 @@ automatically:
   areas) and "alarm memory" are kept. On the Plus the alarm memory is per
   zone: `SFE_State_AlarmInfo` is `Idle`, `Alarm` or `Memory`, so "alarm
   memory" is on when a zone is in `Memory` (or an area status contains
-  `Memory`), and each area panel lists its zones in memory. The Plus does not report the other fields
+  `Memory`), and each area panel lists its zones in memory. The system
+  **Alarm memory** sensor lists areas and zones reporting memory independently
+  in `aree_in_memoria` and `zone_in_memoria`. The last alarm alone does not count.
+  `memory_reset_all_enabled` shows the global command flag from the last full
+  read (null if unknown or ambiguous). It does not confirm reset permission.
+  The Plus does not report the other fields
   (maintenance, zone/device tamper, ...), so they are not created and the
   matching panel attributes are not shown
 
@@ -409,6 +414,17 @@ or dashboard YAML is required. Reload the dashboard after updating the card.
 
 The dialog shows the estimated exit countdown when available, area-specific alarm
 controls, alarm memory, open zones and excluded zones. The lists are read-only.
+
+**Reset alarm memory (SAIG2)**. A native **Reset alarm memory** button appears
+under **Device → Controls** for a single visible area, even with the extended
+dialog disabled. It is unavailable when there is no memory to clear or the
+gateway blocks the operation. Both the native button and the dialog call
+`byalarm_saig.reset_alarm_memory` without a confirmation prompt. The gateway
+must report a single visible, disarmed area with memory and enable the command.
+The request uses the logical area ID. The integration checks visible memory
+afterwards and never retries the write. Tested on a single-area installation.
+The scope on multi-area systems remains unverified.
+
 An excluded zone may also be open. Choose **Open native panel** for the
 standard Home Assistant dialog, including history and settings.
 
@@ -510,6 +526,28 @@ WebSocket diagnostics do not retain command replies or zone names.
   to be updated in the integration's configuration
 
 ## Security
+
+### Sharing a VIEW capture
+
+Keep raw exports outside the repository or in the ignored `captures/` folder.
+From the repository root, run the offline helper with Python 3.10+:
+
+```powershell
+python tools/sanitize_capture.py "captures/view.txt"
+```
+
+Review and share only `captures/view.sanitized.json`. Use `-o` for another
+output path. Existing files are never overwritten. The helper accepts JSON
+objects, arrays of frames and text with one complete JSON frame per line
+(including Markdown fences around those lines). Export binary flows as
+text first. Check the skipped count for unsupported lines.
+
+The report preserves frame order, known protocol names, error codes,
+command availability and value shapes. It omits credentials, identifiers,
+names, timestamps and raw values. The sequence can still reveal actions
+and capabilities. Never share raw captures or the proxy CA private key.
+
+### Credential storage
 
 Credentials (including PIN and device password) are stored in the Home
 Assistant configuration like any other integration. No data is sent to

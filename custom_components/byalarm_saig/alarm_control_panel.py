@@ -1,6 +1,7 @@
 """Alarm panels with per-area permissions and configurable SAIG2 partials."""
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 
@@ -16,9 +17,10 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .api import AREA_STATE_MEMORY, ZONE_ALARM_MEMORY, AreaStatus, ByAlarmError
+from .api import AREA_STATE_MEMORY, ZONE_ALARM_MEMORY, AreaStatus, ByAlarmConnectionError, ByAlarmError
 from .const import CONF_DUID, CONF_EXIT_SECONDS, CONF_EXTENDED_DIALOG, CONFIRM_TIMEOUT, DOMAIN
 from .coordinator import ByAlarmCoordinator
+from .memory_reset import has_reset_status, reset_blocker
 from .partial_modes import CONF_PARTIAL_MODES, DEFAULT_MODES
 
 _PARTIAL_FEATURES = {
@@ -73,6 +75,7 @@ class ByAlarmPanel(CoordinatorEntity[ByAlarmCoordinator], AlarmControlPanelEntit
         self._partials = entry.options.get(CONF_PARTIAL_MODES, DEFAULT_MODES)
         self._area_idsf = area_idsf
         self._multi = multi
+        self._resetting = False
         self._exit_seconds = entry.options.get(CONF_EXIT_SECONDS, 0)
         self._exit_end: float | None = None
         self._arm_requested: float | None = None
@@ -202,6 +205,11 @@ class ByAlarmPanel(CoordinatorEntity[ByAlarmCoordinator], AlarmControlPanelEntit
             attrs["tempo_di_uscita"] = area.exit_time
             if self._entry.options.get(CONF_EXTENDED_DIALOG) is True:
                 attrs["byalarm_extended_dialog"] = True
+                attrs["memory_reset_all_enabled"] = status.memory_reset_all_enabled
+                reason = self._reset_blocker()
+                attrs["memory_reset_available"] = reason is None
+                if reason and attrs["allarme_in_memoria"]:
+                    attrs["memory_reset_blocker"] = reason
                 if self._exit_seconds:
                     attrs["estimated_exit_duration"] = self._exit_seconds
             if (area.exit_time and self.alarm_state == AlarmControlPanelState.ARMING
@@ -292,6 +300,57 @@ class ByAlarmPanel(CoordinatorEntity[ByAlarmCoordinator], AlarmControlPanelEntit
             translation_key=key if names else "arm_rejected",
             translation_placeholders={"zones": ", ".join(names)} if names else {},
         )
+
+    def _reset_blocker(self) -> str | None:
+        return reset_blocker(
+            self.coordinator, self._area_idsf, multi=self._multi, pending=bool(self._pending)
+        )
+
+    def _reset_target(self) -> tuple[int, int] | None:
+        if self._reset_blocker() is not None:
+            return None
+        data = self.coordinator.data
+        return data.memory_reset_target, data.areas[0].logical_area_id
+
+    async def async_reset_alarm_memory(self) -> None:
+        """One global request, followed only by readback of visible memory."""
+        coord = self.coordinator
+        target = self._reset_target()
+        if self._resetting or target is None:
+            raise HomeAssistantError(translation_domain=DOMAIN, translation_key="reset_unavailable")
+        self._resetting = True
+        try:
+            await coord.async_refresh()
+            if self._reset_target() != target:
+                raise HomeAssistantError(translation_domain=DOMAIN, translation_key="reset_unavailable")
+            zones = {z.idsf for z in coord.data.zones if z.alarm_info == ZONE_ALARM_MEMORY}
+            try:
+                await coord.client.async_reset_alarm_memory(*target)
+            except ByAlarmError as err:
+                if err.code == 11:
+                    raise HomeAssistantError(translation_domain=DOMAIN, translation_key="reset_invalid_value") from err
+                raise HomeAssistantError(translation_domain=DOMAIN, translation_key="reset_rejected",
+                                         translation_placeholders={"code": str(err.code)}) from err
+            except ByAlarmConnectionError:
+                # The command may have reached the device. Never retry a write.
+                pass
+            for delay in (0, 1, 2):
+                if delay:
+                    await asyncio.sleep(delay)
+                await coord.async_refresh()
+                data = coord.data
+                if (coord.last_update_success and data and data.saig2 and len(data.areas) == 1
+                        and data.areas[0].idsf == self._area_idsf and has_reset_status(data.areas[0])
+                        and data.areas[0].raw_insert_state == "Dis" and not data.areas[0].exit_time
+                        and data.memory_reset_target == target[0]
+                        and data.areas[0].logical_area_id == target[1]
+                        and not data.area_alarm_memory and not data.area_alarm
+                        and not any(z.alarm_info == "Alarm" for z in data.zones)
+                        and zones <= {z.idsf for z in data.zones if z.alarm_info == "Idle"}):
+                    return
+            raise HomeAssistantError(translation_domain=DOMAIN, translation_key="reset_unconfirmed")
+        finally:
+            self._resetting = False
 
     async def _run_command(self, target: str, coro) -> None:
         arming_plus = target != "Dis" and self._saig2_modes() is not None

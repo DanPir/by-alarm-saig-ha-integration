@@ -1,0 +1,127 @@
+"""Build a shareable diagnostic summary from VIEW JSON frames. Standard library only."""
+import argparse
+import json
+from pathlib import Path
+
+
+FUNCTIONS = {"attach", "session", "register", "sfdiscovery", "doaction",
+             "keepalive", "changestatus", "retrievelangdictionary"}
+TYPES = {"request", "response", "error", "event", "notification"}
+COMMANDS = {"SFE_Cmd_Insert", "SFE_Cmd_MemResetAll", "SFE_Cmd_MuteAll",
+            "SFE_Cmd_Inclusion", "SFE_Cmd_On", "SFE_Cmd_Dis", "SFE_Cmd_Par", "SFE_Cmd_Int"}
+STATES = {"SFE_State_AlarmInfo", "SFE_State_AreaStatus", "SFE_State_ZoneAlarm",
+          "SFE_State_Insert", "SFE_State_Excluded", "SFE_State_Opened",
+          "SFE_State_Armed", "SFE_State_ExitTimeBuzzer", "SFE_State_AreaId"}
+
+
+def known(value, choices):
+    return value if isinstance(value, str) and value in choices else "other"
+
+
+def shape(value):
+    """Describe wire encoding without ever copying a command argument."""
+    info = {"type": type(value).__name__}
+    if isinstance(value, str):
+        if not value:
+            return {"type": "empty_string"}
+        try:
+            value = json.loads(value)
+        except (ValueError, RecursionError):
+            return info
+        info["encoded"] = type(value).__name__
+    if isinstance(value, list):
+        info["items"] = sorted({type(item).__name__ for item in value})
+    elif isinstance(value, dict):
+        info["fields"] = {key: type(value[key]).__name__
+                          for key in ("mode", "special", "forced", "inhibitZones", "areas", "zones")
+                          if key in value}
+    return info
+
+
+def summarize(frame):
+    if not isinstance(frame, dict) or "function" not in frame:
+        return None
+    fn = known(frame["function"], FUNCTIONS)
+    result = {"function": fn, "type": known(frame.get("type"), TYPES)}
+    error = frame.get("error")
+    if type(error) is int and 0 <= error <= 35:
+        result["error"] = error
+    if fn not in ("doaction", "changestatus", "sfdiscovery"):
+        return result
+    elements = []
+    for key in ("args", "result"):
+        blocks = frame.get(key)
+        if not isinstance(blocks, list):
+            continue
+        for block in blocks:
+            if not isinstance(block, dict):
+                continue
+            entries = block.get("elements", [block])
+            if not isinstance(entries, list):
+                continue
+            for entry in entries:
+                if not isinstance(entry, dict) or "sfetype" not in entry:
+                    continue
+                name = known(entry["sfetype"], COMMANDS | STATES)
+                item = {"sfetype": name}
+                if name != "other" and "value" in entry:
+                    item["value_shape"] = shape(entry["value"])
+                if name in COMMANDS and type(entry.get("enable")) is bool:
+                    item["enable"] = entry["enable"]
+                if item not in elements:
+                    elements.append(item)
+    if elements:
+        result["elements"] = elements
+    return result
+
+
+def sanitize(text):
+    """Accept JSON, arrays of frames or one JSON frame per line in a text export."""
+    text = text.lstrip("\ufeff")
+    frames = []
+    skipped = 0
+    try:
+        doc = json.loads(text)
+        records = doc if isinstance(doc, list) else [doc]
+    except (ValueError, RecursionError):
+        records = []
+        for line in text.splitlines():
+            if not line.strip():
+                continue
+            try:
+                records.append(json.loads(line))
+            except (ValueError, RecursionError):
+                skipped += 1
+    for record in records:
+        item = summarize(record)
+        if item is None:
+            skipped += 1
+        else:
+            frames.append(item)
+    return {"frames": frames, "skipped": skipped}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("source", type=Path, help="JSON, JSONL or UTF-8 text export")
+    parser.add_argument("-o", "--output", type=Path, help="New output file (never overwritten)")
+    args = parser.parse_args()
+    dest = args.output or args.source.with_suffix(".sanitized.json")
+    try:
+        raw = args.source.read_bytes()
+        encoding = "utf-16" if raw.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig"
+        report = sanitize(raw.decode(encoding))
+        if not report["frames"]:
+            parser.error("No JSON frames found. Export the WebSocket messages as text.")
+        with dest.open("x", encoding="utf-8") as output:
+            json.dump(report, output, indent=2)
+            output.write("\n")
+    except FileExistsError:
+        parser.error("Output already exists. Choose a new path with -o.")
+    except (OSError, UnicodeError):
+        parser.error("Cannot read input or write output. Check paths and text encoding.")
+    print(f"Saved {len(report['frames'])} frames. Skipped {report['skipped']} records/lines.")
+
+
+if __name__ == "__main__":
+    main()

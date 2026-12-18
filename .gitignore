@@ -1,6 +1,9 @@
 # non committare mai credenziali reali
 parametri_byalarm.txt
 *.secrets
+captures/
+*.mitm
+*.sanitized.json
 .env
 
 # note personali, non destinate al repository

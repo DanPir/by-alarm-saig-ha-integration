@@ -1,5 +1,17 @@
 {
   "exceptions": {
+    "reset_invalid_value": {
+      "message": "The gateway rejected the reset command value (error 11)."
+    },
+    "reset_unavailable": {
+      "message": "Reset unavailable. Check status and permissions."
+    },
+    "reset_rejected": {
+      "message": "Gateway rejected reset (error {code})."
+    },
+    "reset_unconfirmed": {
+      "message": "Reset unconfirmed. Check VIEW before trying again."
+    },
     "arm_rejected": {
       "message": "The panel rejected arming (error 23)."
     },
@@ -81,6 +93,11 @@
     }
   },
   "entity": {
+    "button": {
+      "reset_alarm_memory": {
+        "name": "Reset alarm memory"
+      }
+    },
     "alarm_control_panel": {
       "vimar_alarm": {
         "state": {
