@@ -208,7 +208,7 @@ poi user se l'attach viene rifiutato).
    https://github.com/DanPir/by-alarm-saig-ha-integration, PR
    https://github.com/hacs/default/pull/10954 approvata e unita da frenck
    il 2026-10-24, quindi presente nella lista default (installabile senza
-   aggiungere il repository come custom). Ultima release: v0.9.12.
+   aggiungere il repository come custom). Ultima release: v0.9.13.
    Processo seguito, utile per le prossime release: bump di versione in
    `manifest.json`, commit + push, tag `vX.Y.Z`, attendere che HACS e
    hassfest siano verdi, poi pubblicare la release su GitHub (stessa
@@ -309,10 +309,15 @@ poi user se l'attach viene rifiutato).
     "Allarme in memoria" resta diagnostico (chiesto in review: categoria
     primaria solo sulla Plus). Il reset non e' provato da noi (non abbiamo
     una Plus).
-21. [APERTO] PR #12 (inserimento immediato) e #13 (esclusioni temporanee): in
-    bozza di Mauxx91, da rivedere e unire una alla volta, ribasate su master.
-    Chiesto: test che le nuove azioni siano rifiutate sulla SAIG originale e,
-    per #13, niente modifiche a questo file (fatto).
+21. [FATTO] PR #12 (Mauxx91, Plus): inserimento immediato (interruttore
+    sulla card e nel dialog, azione `byalarm_saig.arm_immediate`). Unita il
+    2026-12-18 e rilasciata come v0.9.13. La card ora racchiude la tile in
+    un secondo `ha-card` per tutti: sulla nostra SAIG e' visivamente uguale
+    (2px piu' alta), tooltip invariati, disinserimento e inserimento Home da
+    HA verificati. L'inserimento immediato non e' provato da noi.
+22. [APERTO] PR #13 (esclusioni temporanee): in bozza di Mauxx91, da rivedere
+    dopo il rebase su master. Chiesto: test che le nuove azioni siano
+    rifiutate sulla SAIG originale e niente modifiche a questo file (fatto).
 
 ## Sicurezza / cose a cui fare attenzione
 
