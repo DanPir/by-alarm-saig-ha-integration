@@ -5,6 +5,8 @@ import hashlib
 import logging
 from pathlib import Path
 
+import voluptuous as vol
+
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_PIN, CONF_USERNAME, EVENT_HOMEASSISTANT_STARTED, Platform
@@ -28,6 +30,7 @@ from .const import (
     DOMAIN,
 )
 from .coordinator import ByAlarmCoordinator
+from .partial_modes import INSERT_MODES
 from .ws_observer import WebSocketObserver
 
 _LOGGER = logging.getLogger(__name__)
@@ -118,6 +121,10 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     service.async_register_platform_entity_service(
         hass, DOMAIN, "reset_alarm_memory", entity_domain=Platform.ALARM_CONTROL_PANEL,
         schema={}, func="async_reset_alarm_memory",
+    )
+    service.async_register_platform_entity_service(
+        hass, DOMAIN, "arm_immediate", entity_domain=Platform.ALARM_CONTROL_PANEL,
+        schema={vol.Required("mode"): vol.In(INSERT_MODES)}, func="async_arm_immediate",
     )
     return True
 

@@ -321,3 +321,115 @@ test("compact shield preserves the native style by default and restores it on op
   card._applyPatches();
   assert.equal(color, "native");
 });
+
+test("immediate activation follows permissions, remapping and disarmed state", () => {
+  const panel = { state: "disarmed", attributes: {
+    available_insert_modes: ["Dis", "Tot", "ParA", "ParB"],
+    partial_mode_mapping: { ParA: "armed_home", ParB: "armed_night" },
+    immediate_insert_modes: ["ParA", "ParB"],
+  }};
+  assert.deepEqual([...context.immediateModes(panel)], ["ParA", "ParB"]);
+  panel.attributes.immediate_insert_modes = ["ParB", "ParD"];
+  assert.deepEqual([...context.immediateModes(panel)], ["ParB"]);
+  panel.attributes.code_arm_required = true;
+  assert.equal(context.immediateModes(panel).length, 0);
+  panel.attributes.code_arm_required = false;
+  panel.state = "arming";
+  assert.equal(context.immediateModes(panel).length, 0);
+});
+
+test("immediate toggle sends only on click and resets on success or rejection", async () => {
+  const create = context.document.createElement;
+  let buttons = [];
+  const nodes = { label: { offsetWidth: 104 }, input: { checked: false }, span: {}, "[role=alert]": {}, section: {
+    replaceChildren() { buttons = []; }, appendChild(b) { buttons.push(b); },
+    contains(b) { return buttons.includes(b); }
+  }};
+  const host = { style: {}, isConnected: true, attachShadow: () => ({ querySelector: k => nodes[k] }) };
+  context.document.createElement = tag => tag === "div" ? host : {
+    tag, children: [], appendChild(child) { this.children.push(child); }
+  };
+  const calls = [];
+  const hass = { states: { panel: { state: "disarmed", attributes: {
+    available_insert_modes: ["Tot", "ParA", "ParB", "ParC", "ParD"],
+    immediate_insert_modes: ["Tot", "ParA", "ParB", "ParC", "ParD"],
+    partial_mode_mapping: { ParA: "armed_home", ParB: "armed_night",
+      ParC: "armed_custom_bypass", ParD: "armed_vacation" } } } },
+    async callService(...args) { calls.push(args); if (calls.length === 5) throw Error("blocked"); } };
+  try {
+    const widget = context.bindImmediate({ appendChild() {} }, () => hass, "panel", () => {});
+    widget.update();
+    assert.equal(buttons.length, 0);
+    const labels = ["Home", "Night", "Custom bypass", "Vacation", "Away"];
+    const icons = ["home", "weather-night", "shield-half-full", "airplane", "lock"];
+    for (const [i, mode] of ["ParA", "ParB", "ParC", "ParD", "Tot"].entries()) {
+      nodes.input.checked = true;
+      nodes.input.onchange();
+      assert.equal(calls.length, i);
+      const stale = buttons[i];
+      assert.equal(stale.children[0].tag, "ha-icon");
+      assert.equal(stale.children[0].icon, "mdi:" + icons[i]);
+      assert.equal(stale.children[1].textContent, labels[i] + " now");
+      await stale.onclick();
+      await stale.onclick();
+      assert.equal(nodes.input.checked, false);
+      assert.equal(calls.length, i + 1);
+      assert.deepEqual(JSON.parse(JSON.stringify(calls[i])),
+        ["byalarm_saig", "arm_immediate", { entity_id: "panel", mode }]);
+    }
+    assert.equal(nodes["[role=alert]"].textContent, "blocked");
+  } finally { context.document.createElement = create; }
+});
+
+test("tile, immediate actions and toggle share one HA card in both states", async () => {
+  const create = context.document.createElement;
+  const nodes = { label: { offsetWidth: 104 }, input: { checked: false }, span: {}, "[role=alert]": {}, section: {
+    replaceChildren() { this.buttons = []; }, appendChild(b) { this.buttons.push(b); }
+  }};
+  const element = tag => ({
+    tag, children: [], style: {},
+    appendChild(child) { this.children.push(child); },
+    attachShadow() { return { querySelector: key => nodes[key] }; }
+  });
+  const tile = element("tile");
+  tile.setConfig = config => { tile.config = config; };
+  context.window.loadCardHelpers = async () => ({ createCardElement: async () => tile });
+  context.document.createElement = element;
+  context.ResizeObserver = class {};
+  try {
+    const card = Object.assign(new Card(), element("wrapper"));
+    card._schedulePatch = card._updateBadges = () => {};
+    card._config = { entity: "panel", icons: { armed_away: "mdi:lock-outline" } };
+    card._hass = { states: { panel: { state: "disarmed", attributes: {
+      available_insert_modes: ["Tot"], immediate_insert_modes: ["Tot"] } } } };
+    await card._buildCard();
+    const [surface] = card.children;
+    assert.equal(surface.tag, "ha-card");
+    assert.equal(surface.children[0], tile);
+    const controls = surface.children[1];
+    assert.equal(nodes.label.className, "compact");
+    assert.equal(nodes.span.textContent, "Immediate");
+    assert.equal(nodes.input.ariaLabel, "Immediate activation");
+    assert.equal(card._immediate.fit(200), 112);
+    assert.equal(nodes.span.hidden, false);
+    card._immediate.fit(60);
+    assert.equal(nodes.span.hidden, true);
+    card._hass.language = "it";
+    card._immediate.update();
+    assert.equal(nodes.span.textContent, "Immediata");
+    assert.equal(card.getGridOptions().rows, 2);
+    for (const checked of [false, true, false]) {
+      nodes.input.checked = checked;
+      nodes.input.onchange();
+      assert.equal(card.children.length, 1);
+      assert.equal(surface.children[1], controls);
+      assert.equal(controls.hidden, false);
+      assert.equal(nodes.section.buttons.length, Number(checked));
+      if (checked) assert.equal(nodes.section.buttons[0].children[0].icon, "mdi:lock-outline");
+    }
+  } finally {
+    context.document.createElement = create;
+    delete context.ResizeObserver;
+    delete context.window.loadCardHelpers;
+  }
+});

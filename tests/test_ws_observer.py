@@ -5,7 +5,7 @@ import types
 import unittest
 from unittest.mock import AsyncMock, Mock
 
-from test_panels import _load, api, const, coord_mod
+from test_panels import _load, api, area, const, coord_mod, zone
 
 diagnostics = _load("diagnostics")
 
@@ -48,6 +48,28 @@ class ObservationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(report["stability"]["snapshots"], 1)
         self.assertNotIn("recent_unmatched", report)
 
+    async def test_arming_options_are_aggregated_and_redacted(self):
+        modes = [{"mode": "Tot", "specialAllowed": True, "forcedAllowed": "False",
+                  "inhibitZonesAllowed": "private-canary"}, {"mode": "private-canary"}]
+        blocks = [area(10, "private-canary", "Dis", "[]", modes=json.dumps(modes))]
+        for i, flags in enumerate([[], [{}], [{"enable": "private-canary"}],
+                                   [{"enable": "True"}], [{"enable": False}], [{}, {}]], 1):
+            block = zone(20 + i, i, "private-canary", opened=i == 1)
+            block["elements"].extend({"sfetype": "SFE_Cmd_Inclusion", **f} for f in flags)
+            blocks.append(block)
+        coord = types.SimpleNamespace(ws_observer=self.observer, last_update_success=True,
+                                      data=self.client._parse_sai_discovery(blocks))
+        hass = types.SimpleNamespace(data={const.DOMAIN: {"test": coord}})
+        entry = types.SimpleNamespace(entry_id="test")
+        report = await diagnostics.async_get_config_entry_diagnostics(hass, entry)
+        self.assertNotIn("private-canary", json.dumps(report))
+        options = report["arming_options"]
+        self.assertEqual(options["area_modes"], [{"Tot": {
+            "specialAllowed": True, "forcedAllowed": False, "inhibitZonesAllowed": None}}])
+        self.assertEqual(options["zone_inclusion_enable"], {
+            "no_command": 1, "absent": 1, "unrecognized": 2, "true": 1, "false": 1})
+        self.assertEqual(options["open_zones"], 1)
+
     async def test_memory_summary_is_read_only_and_redacted(self):
         entry = types.SimpleNamespace(entry_id="test")
         coord = types.SimpleNamespace(ws_observer=self.observer, last_update_success=True)
@@ -55,6 +77,7 @@ class ObservationTests(unittest.IsolatedAsyncioTestCase):
         export = diagnostics.async_get_config_entry_diagnostics
         coord.data = self.client._parse_sai_discovery([{"sstype": "SS_Service_Saig"}])
         self.assertNotIn("alarm_memory", await export(hass, entry))
+        self.assertNotIn("arming_options", await export(hass, entry))
         blocks = [
             {"sstype": "SS_SaiPlant_All_Saig2", "elements": [
                 {"sfetype": "SFE_Cmd_MuteAll", "value": ""},

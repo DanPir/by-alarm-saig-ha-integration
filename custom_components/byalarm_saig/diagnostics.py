@@ -2,7 +2,7 @@
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 
-from .api import AREA_STATE_MEMORY, ZONE_ALARM_MEMORY
+from .api import AREA_STATE_MEMORY, ZONE_ALARM_MEMORY, parse_gateway_bool
 from .const import DOMAIN
 
 
@@ -14,6 +14,23 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: ConfigE
     report = {"websocket": coordinator.ws_observer.report()}
     status = getattr(coordinator, "data", None)
     if status and status.saig2:
+        report["arming_options"] = {
+            "last_update_success": coordinator.last_update_success,
+            "area_modes": [
+                {
+                    mode: {
+                        key: parse_gateway_bool(descriptor.get(key))
+                        for key in ("specialAllowed", "forcedAllowed", "inhibitZonesAllowed")
+                    }
+                    for mode, descriptor in area.insert_modes.items()
+                    if mode in ("Dis", "Tot", "ParA", "ParB", "ParC", "ParD")
+                }
+                for area in status.areas
+            ],
+            "zone_inclusion_enable": dict(status.inclusion_flags),
+            "open_zones": sum(bool(z.opened) for z in status.zones),
+            "excluded_zones": sum(bool(z.excluded) for z in status.zones),
+        }
         report["alarm_memory"] = {
             "last_update_success": coordinator.last_update_success,
             "last_reset_request": coordinator.ws_observer.client.last_memory_reset,

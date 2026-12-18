@@ -6,6 +6,7 @@ DEFAULT_MODES = {
     "ParC": "armed_vacation",
     "ParD": "armed_custom_bypass",
 }
+INSERT_MODES = ("Tot", *DEFAULT_MODES)
 CONF_PARTIAL_MODES = "partial_modes"
 
 

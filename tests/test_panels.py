@@ -569,6 +569,49 @@ class TestPanels(unittest.TestCase):
 
 
 class TestComandoSaig2(unittest.TestCase):
+    def test_immediate_permission_and_pending(self):
+        modes_to_test = ("Tot", "ParA", "ParB", "ParC", "ParD")
+        for mode in modes_to_test:
+            modes = MODES_DIS_TOT.replace("Tot", mode)
+            coord, (panel,) = setup(status([area(10, "A", "Dis", "[1]", modes=modes)]), 10)
+            self.assertEqual(panel.extra_state_attributes["immediate_insert_modes"], [mode])
+            async def arm(target, idsf, *, special):
+                coord.calls.append((target, idsf, special))
+            coord.async_arm = arm
+            for invalid in {"Dis", "ParE", *modes_to_test} - {mode}:
+                with self.assertRaises(acp.HomeAssistantError):
+                    asyncio.run(panel.async_arm_immediate(invalid))
+            coord.last_update_success = False
+            with self.assertRaises(acp.HomeAssistantError):
+                asyncio.run(panel.async_arm_immediate(mode))
+            coord.last_update_success = True
+            asyncio.run(panel.async_arm_immediate(mode))
+            with self.assertRaises(acp.HomeAssistantError):
+                asyncio.run(panel.async_arm_immediate(mode))
+            self.assertEqual(coord.calls, [(mode, 10, True)])
+
+    def test_original_saig_rejects_immediate_without_arm_command(self):
+        data = status([
+            {"sstype": "SS_Area", "idsf": 10, "name": "A", "elements": [
+                {"sfetype": "SFE_State_Insert", "value": "Dis"}]},
+            {"sstype": "SS_Service_Saig", "elements": []},
+        ])
+        self.assertFalse(data.saig2)
+        coord, (panel,) = setup(data, 10)
+        self.assertEqual(panel.alarm_state, S.DISARMED)
+        for mode in ("Tot", "ParA", "ParB", "ParC", "ParD"):
+            with self.subTest(mode=mode), self.assertRaises(acp.HomeAssistantError):
+                asyncio.run(panel.async_arm_immediate(mode))
+        self.assertFalse(coord.calls)
+
+    def test_immediate_denied(self):
+        for modes, state in [(MODES_DIS_TOT.replace("true", "false"), "Dis"),
+                             ('[{"mode":"Tot"}]', "Dis"), (MODES_DIS_TOT, "Tot")]:
+            coord, (panel,) = setup(status([area(10, "A", state, "[1]", modes=modes)]), 10)
+            with self.assertRaises(acp.HomeAssistantError):
+                asyncio.run(panel.async_arm_immediate("Tot"))
+            self.assertFalse(coord.calls)
+
     def test_valore_come_app_view(self):
         c = api.ByAlarmClient(host="x", username="x", useruid="x", duid="x", device_password="x", source_uid="x", pin="x")
         sent = []
@@ -576,6 +619,11 @@ class TestComandoSaig2(unittest.TestCase):
         async def fake(idsf, sfetype, value):
             sent.append((idsf, sfetype, value))
         c._do_area_action = fake
+        co = new_coord(status(PLUS), [])
+        co.client = c
+        asyncio.run(co.async_arm("ParA", 21001, special=True))
+        self.assertEqual(sent.pop(), (21001, "SFE_Cmd_Insert",
+            '{"mode":"ParA","special":true,"forced":false,"inhibitZones":false}'))
         asyncio.run(c.async_insert_saig2(21001, "Tot"))
         asyncio.run(c.async_insert_saig2(21001, "Dis"))
         self.assertEqual(sent, [

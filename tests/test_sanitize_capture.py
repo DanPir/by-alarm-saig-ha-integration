@@ -12,6 +12,21 @@ from sanitize_capture import sanitize
 
 
 class CaptureTests(unittest.TestCase):
+    def test_insert_flags_are_opt_in_and_restricted(self):
+        frame = {"function": "doaction", "type": "request", "args": [
+            {"sfetype": "SFE_Cmd_Insert", "value": json.dumps(
+                {"mode": "Tot", "special": True, "forced": False, "pin": "PRIVATE"})},
+            {"sfetype": "SFE_Cmd_Insert", "value":
+                {"mode": "PRIVATE", "special": 1, "forced": "PRIVATE", "inhibitZones": False}}]}
+        raw = json.dumps(frame)
+        self.assertNotIn("insert_options", json.dumps(sanitize(raw)))
+        report = sanitize(raw, insert_flags=True)
+        self.assertNotIn("PRIVATE", json.dumps(report))
+        self.assertEqual([e["insert_options"] for e in report["frames"][0]["elements"]],
+                         [{"mode": "Tot", "special": True, "forced": False}, {"inhibitZones": False}])
+        frame["type"] = "response"
+        self.assertNotIn("insert_options", json.dumps(sanitize(json.dumps(frame), True)))
+
     def test_secrets_and_unknown_fields_never_pass_through(self):
         frames = [
             {"function": "attach", "token": "PRIVATE", "result": [{"password": "PRIVATE"}]},

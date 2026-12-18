@@ -5,3 +5,23 @@ reset_alarm_memory:
     entity:
       integration: byalarm_saig
       domain: alarm_control_panel
+
+arm_immediate:
+  name: Immediate activation
+  description: Arm a disarmed SAIG2 area immediately without forcing or inhibiting zones.
+  target:
+    entity:
+      integration: byalarm_saig
+      domain: alarm_control_panel
+  fields:
+    mode:
+      name: Insertion mode
+      required: true
+      selector:
+        select:
+          options:
+            - "Tot"
+            - "ParA"
+            - "ParB"
+            - "ParC"
+            - "ParD"

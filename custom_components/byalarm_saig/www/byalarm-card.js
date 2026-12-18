@@ -15,6 +15,7 @@ class ByAlarmCard extends HTMLElement {
     if (!config.entity) {
       throw new Error("Devi specificare 'entity' (es. alarm_control_panel.vimar_by_alarm)");
     }
+    this._immediate?.reset();
     this._config = config;
     this._legacyLabels = {
       disarmed: "Disinserito",
@@ -48,23 +49,36 @@ class ByAlarmCard extends HTMLElement {
     if (this._buildingPromise) return this._buildingPromise;
     this._buildingPromise = (async () => {
       const helpers = await window.loadCardHelpers();
-      this._innerCard = await helpers.createCardElement({
+      const tile = {
         type: "tile",
         entity: this._config.entity,
         name: this._config.title,
         features: [{ type: "alarm-modes" }],
-      });
+      };
+      this._innerCard = await helpers.createCardElement(tile);
       if (this._hass) this._innerCard.hass = this._hass;
 
       this.innerHTML = "";
-      this.appendChild(this._innerCard);
-      this.style.position = "relative";
+      // One HA surface for the native tile, immediate actions and switch.
+      const surface = document.createElement("ha-card");
+      surface.style.cssText = "display:flex;flex-direction:column;position:relative;" +
+        "height:100%;box-sizing:border-box;overflow:hidden;";
+      this.appendChild(surface);
+      this._innerCard.style.cssText = "flex:1 1 auto;min-height:0;" +
+        "--ha-card-background:transparent;--ha-card-border-width:0px;" +
+        "--ha-card-border-color:transparent;--ha-card-box-shadow:none;";
+      surface.appendChild(this._innerCard);
+      this._immediate = bindImmediate(surface, () => this._hass, this._config.entity, active => {
+        this._innerCard.setConfig({ ...tile, features: active ? [] : tile.features });
+        this._schedulePatch();
+      }, true, this._config.icons);
+      this._immediate.update();
       this.style.display = "block";
       this._indicators = document.createElement("div");
       this._indicators.style.cssText = "position:absolute;inset-inline-end:12px;top:17px;" +
         "display:flex;align-items:center;gap:4px;pointer-events:none;white-space:nowrap;" +
         "font-size:12px;font-weight:500;line-height:20px;font-variant-numeric:tabular-nums;";
-      this.appendChild(this._indicators);
+      surface.appendChild(this._indicators);
       this._clock = document.createElement("span");
       this._clock.hidden = true;
       this._clock.style.cssText = "background:var(--primary-background-color);color:var(--primary-text-color);" +
@@ -109,13 +123,15 @@ class ByAlarmCard extends HTMLElement {
     if (!this._indicators) return;
     const badges = [...this._indicators.children].filter(el => el !== this._clock);
     const budget = this.clientWidth - 180 - (this._clock.hidden ? 0 : this._clock.offsetWidth + 4);
-    const compact = badges.length * 48 > budget;
+    const room = this._immediate?.fit(budget - badges.length * 28) || 0;
+    this._indicators.style.insetInlineEnd = (12 + room) + "px";
+    const compact = badges.length * 48 > budget - room;
     for (const badge of badges) {
       badge.firstElementChild.style.display = compact ? "none" : "inline-flex";
     }
     const info = this._innerCard.shadowRoot?.querySelector("ha-tile-info, .info");
     if (info) {
-      const width = this._indicators.offsetWidth;
+      const width = this._indicators.offsetWidth + room;
       info.style.marginInlineEnd = width ? (width + 8) + "px" : "";
     }
   }
@@ -154,6 +170,7 @@ class ByAlarmCard extends HTMLElement {
   }
 
   disconnectedCallback() {
+    this._immediate?.reset();
     this._sizeObserver?.disconnect();
     clearTimeout(this._clockTimer);
     clearTimeout(this._patchTimer);
@@ -180,6 +197,7 @@ class ByAlarmCard extends HTMLElement {
       || this._hass?.language !== hass.language;
     this._hass = hass;
     if (changed) {
+      this._immediate?.update();
       this._updateBadges();
       this._updateClock();
     }
@@ -309,7 +327,11 @@ class ByAlarmCard extends HTMLElement {
   }
 
   getCardSize() {
-    return this._innerCard && this._innerCard.getCardSize ? this._innerCard.getCardSize() : 4;
+    return (this._innerCard?.getCardSize?.() ?? 4) + (this._manyImmediate() ? 1 : 0);
+  }
+
+  _manyImmediate() {
+    return this._hass?.states[this._config?.entity]?.attributes.immediate_insert_modes?.length > 2;
   }
 
   /**
@@ -319,10 +341,9 @@ class ByAlarmCard extends HTMLElement {
    * dell'originale).
    */
   getGridOptions() {
-    if (this._innerCard && this._innerCard.getGridOptions) {
-      return this._innerCard.getGridOptions();
-    }
-    return { columns: 6, rows: 2, min_columns: 6, min_rows: 2 };
+    const grid = this._innerCard?.getGridOptions?.() ??
+      { columns: 6, rows: 2, min_columns: 6, min_rows: 2 };
+    return this._manyImmediate() ? { ...grid, rows: 3, min_rows: 3 } : grid;
   }
 
   static getStubConfig(hass) {
@@ -454,6 +475,128 @@ const alarmActions = {
   armed_custom_bypass: ["alarm_arm_custom_bypass", "mdi:shield-half-full", "Custom bypass", "Bypass personalizzato"],
 };
 
+const partialKeys = ["ParA", "ParB", "ParC", "ParD"];
+
+function immediateModes(panel) {
+  if (panel?.state !== "disarmed") return [];
+  const allowed = panel.attributes.immediate_insert_modes;
+  if (!Array.isArray(allowed)) return [];
+  const modes = byAlarmModes(panel);
+  return [...partialKeys, "Tot"].filter(key => allowed.includes(key) &&
+    panel.attributes.available_insert_modes?.includes(key) &&
+    modes.includes(key === "Tot" ? "armed_away" : panel.attributes.partial_mode_mapping?.[key]));
+}
+
+// Each surface owns its selection. Never change the native tile's service calls.
+function bindImmediate(parent, getHass, id, onActive, compact = false, icons) {
+  const host = document.createElement("div");
+  host.style.flex = "none";
+  parent.appendChild(host);
+  const dom = host.attachShadow({ mode: "open" });
+  dom.innerHTML = `
+    <style>
+      /* In the dialog both sets of actions share the native controls' grid row. */
+      ${compact ? "" : `
+        :host(:not([hidden])) { display:contents }
+        section:not(:empty) { grid-area:1 / 1; align-self:stretch; align-items:stretch; margin:16px 0; padding:0;
+          display:grid; grid-template-columns:repeat(auto-fit,minmax(92px,1fr)); gap:6px }
+        label { grid-area:2 / 1 }
+        [role=alert] { grid-area:3 / 1 }
+      `}
+      label, section { display:flex; align-items:center; gap:8px; padding:4px 12px }
+      label { justify-content:space-between; cursor:pointer; font-size:14px; min-height:32px;
+        padding-bottom:8px; color:var(--primary-text-color) }
+      label.compact { position:absolute; inset-inline-end:12px; top:7px; padding:0;
+        min-height:40px; gap:6px; font-size:12px; font-weight:500; white-space:nowrap }
+      section { flex-wrap:wrap }
+      label.compact + [role=alert]:not(:empty) { padding-bottom:8px }
+      section:has(+ label.compact) { padding:2px 12px 10px }
+      button { flex:1 1 92px; overflow-wrap:anywhere; background:var(--primary-color); color:var(--text-primary-color,white);
+        font:inherit; border:0; border-radius:12px; padding:8px; cursor:pointer;
+        display:flex; align-items:center; justify-content:center; gap:4px;
+        flex-direction:${compact ? "row" : "column"} }
+      ha-icon { color:inherit; flex:none; --mdc-icon-size:${compact ? "20px" : "24px"} }
+      input { appearance:none; margin:0; width:36px; height:20px; border-radius:12px;
+        background:var(--secondary-text-color); cursor:pointer; flex:none }
+      input:checked { background:var(--primary-color) }
+      input:before { content:""; display:block; margin:3px; width:14px; height:14px;
+        background:white; border-radius:50% }
+      input:checked:before { transform:translateX(16px) }
+      section:empty { display:none }
+      [role=alert] { color:var(--error-color); padding-inline:12px }
+    </style>
+    <section></section><label><span></span><input type="checkbox" role="switch"></label>
+    <div role="alert"></div>`;
+  const label = dom.querySelector("label");
+  const caption = dom.querySelector("span");
+  if (compact) label.className = "compact";
+  const toggle = dom.querySelector("input");
+  const actions = dom.querySelector("section");
+  const error = dom.querySelector("[role=alert]");
+  let active = false, sending = false, previous;
+  const panel = () => getHass()?.states[id];
+  function update() {
+    const current = panel();
+    const modes = immediateModes(current);
+    const it = getHass()?.language?.startsWith("it");
+    if (!modes.length) {
+      toggle.checked = false;
+      error.textContent = "";
+    }
+    host.hidden = !modes.length;
+    toggle.disabled = sending;
+    if (active !== toggle.checked) {
+      active = toggle.checked;
+      onActive(active);
+    }
+    const key = JSON.stringify([active, sending, modes, it, current?.attributes.partial_mode_mapping]);
+    if (key === previous) return;
+    previous = key;
+    const full = it ? "Attivazione immediata" : "Immediate activation";
+    caption.textContent = compact ? (it ? "Immediata" : "Immediate") : full;
+    if (compact) label.title = toggle.ariaLabel = full;
+    actions.replaceChildren();
+    if (!active) return;
+    for (const mode of modes) {
+      const state = mode === "Tot" ? "armed_away" : current.attributes.partial_mode_mapping[mode];
+      const button = document.createElement("button");
+      button.type = "button";
+      button.disabled = sending;
+      const icon = document.createElement("ha-icon");
+      icon.icon = icons?.[state] ?? alarmActions[state][1];
+      icon.ariaHidden = "true";
+      const text = document.createElement("span");
+      text.textContent = alarmActions[state][it ? 3 : 2] + (it ? " subito" : " now");
+      button.appendChild(icon);
+      button.appendChild(text);
+      button.onclick = async () => {
+        if (!active || sending || !host.isConnected || !actions.contains(button) ||
+            !immediateModes(panel()).includes(mode)) return;
+        sending = true;
+        error.textContent = "";
+        update();
+        try {
+          await getHass().callService("byalarm_saig", "arm_immediate", { entity_id: id, mode });
+        } catch (err) {
+          error.textContent = err.message || (it ? "Comando rifiutato" : "Command rejected");
+        } finally {
+          sending = false;
+          toggle.checked = false;
+          update();
+        }
+      };
+      actions.appendChild(button);
+    }
+  }
+  toggle.onchange = () => { error.textContent = ""; update(); };
+  function fit(space) {
+    if (!compact || host.hidden) return 0;
+    caption.hidden = space < 116;
+    return label.offsetWidth + 8;
+  }
+  return { update, fit, reset() { toggle.checked = false; error.textContent = ""; update(); } };
+}
+
 function byAlarmModes(panel) {
   const a = panel.attributes;
   if (!Array.isArray(a.available_insert_modes) || a.code_format || a.code_arm_required) return [];
@@ -461,7 +604,7 @@ function byAlarmModes(panel) {
   const modes = [];
   if (allowed.has("Dis")) modes.push("disarmed");
   if (panel.state !== "disarmed") return modes;
-  for (const key of ["ParA", "ParB", "ParC", "ParD"]) {
+  for (const key of partialKeys) {
     const mode = a.partial_mode_mapping?.[key];
     if (allowed.has(key) && mode?.startsWith("armed_") && Object.hasOwn(alarmActions, mode))
       modes.push(mode);
@@ -540,7 +683,8 @@ function openByAlarmDialog(root, id, openNative) {
         border-radius:50%; background:var(--card-background-color); font-size:21px;
         font-variant-numeric:tabular-nums }
       ha-icon { color:var(--accent); --mdc-icon-size:38px }
-      #controls { display:grid; grid-template-columns:repeat(auto-fit,minmax(92px,1fr)); gap:6px; margin:16px 0 }
+      #immediate { display:grid; grid-template-columns:minmax(0,1fr) }
+      #controls { grid-area:1 / 1; display:grid; grid-template-columns:repeat(auto-fit,minmax(92px,1fr)); gap:6px; margin:16px 0 }
       #controls button { background:var(--secondary-background-color); color:inherit;
         display:grid; justify-items:center; align-content:center; gap:4px; padding:10px 4px; overflow-wrap:anywhere }
       #controls button:hover:not(:disabled) { box-shadow:inset 0 0 0 2px var(--primary-color) }
@@ -566,7 +710,7 @@ function openByAlarmDialog(root, id, openNative) {
       <header><strong id="name"></strong><button id="close" autofocus>×</button></header>
       <div id="status" role="status"></div>
       <div id="ring"><div id="center"><ha-icon></ha-icon><div id="time"></div></div></div>
-      <div id="controls"></div><div id="error" role="alert"></div><div id="summary"></div>
+      <div id="immediate"><div id="controls"></div></div><div id="error" role="alert"></div><div id="summary"></div>
       <div id="reset-result" role="status"></div>
       <div id="reset" hidden>
         <button id="reset-start"></button>
@@ -577,6 +721,10 @@ function openByAlarmDialog(root, id, openNative) {
   const $ = sel => shadow.querySelector(sel);
   const dialog = $("dialog");
   let timer, last, language, sending = false, controlsKey;
+  const immediate = bindImmediate($("#immediate"), () => sending ? null : root.hass, id, active => {
+    $("#controls").style.visibility = active ? "hidden" : "";
+    $("#controls").inert = active;
+  });
   const reset = $("#reset");
   const updateReset = bindMemoryReset(reset, () => sending ? null : byAlarmPanel(root.hass, id), async () => {
     sending = true;
@@ -610,6 +758,7 @@ function openByAlarmDialog(root, id, openNative) {
     if (!panel) { dialog.close(); return; }
     const it = hass.language?.startsWith("it");
     const a = panel.attributes;
+    immediate.update();
     const modes = byAlarmModes(panel);
     const key = JSON.stringify([modes, panel.state, it, sending]);
     if (controlsKey !== key) {
