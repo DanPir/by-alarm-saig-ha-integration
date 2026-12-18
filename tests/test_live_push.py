@@ -204,6 +204,15 @@ class LiveTests(unittest.IsolatedAsyncioTestCase):
             await task
         self.assertFalse(self.co._zone_waiters)
 
+    async def test_live_exit_visible_only_during_dispatch(self):
+        seen = []
+        self.co.async_update_listeners.side_effect = lambda: seen.append(set(self.co.live_exit_starts))
+        self.client.on_event(event(10, ExitTimeBuzzer="True"))
+        self.client.on_event(event(10, Insert="Tot"))
+        self.client.on_event(event(10, ExitTimeBuzzer="False"))
+        self.assertEqual(seen, [{10}, set(), set()])
+        self.assertFalse(self.co.live_exit_starts)
+
     async def test_batch_and_duplicates(self):
         old = self.co.data
         msg = event(10, Insert="ParA", ExitTimeBuzzer="True", AreaStatus="[Burglar,Memory]")

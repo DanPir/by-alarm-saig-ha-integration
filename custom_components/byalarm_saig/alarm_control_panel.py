@@ -17,7 +17,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .api import AREA_STATE_MEMORY, ZONE_ALARM_MEMORY, AreaStatus, ByAlarmError
-from .const import CONF_DUID, CONFIRM_TIMEOUT, DOMAIN
+from .const import CONF_DUID, CONF_EXIT_SECONDS, CONF_EXTENDED_DIALOG, CONFIRM_TIMEOUT, DOMAIN
 from .coordinator import ByAlarmCoordinator
 from .partial_modes import CONF_PARTIAL_MODES, DEFAULT_MODES
 
@@ -73,6 +73,13 @@ class ByAlarmPanel(CoordinatorEntity[ByAlarmCoordinator], AlarmControlPanelEntit
         self._partials = entry.options.get(CONF_PARTIAL_MODES, DEFAULT_MODES)
         self._area_idsf = area_idsf
         self._multi = multi
+        self._exit_seconds = entry.options.get(CONF_EXIT_SECONDS, 0)
+        self._exit_end: float | None = None
+        self._arm_requested: float | None = None
+        self._exit_session = getattr(getattr(coordinator, "client", None), "ws_sessions", None)
+        area = self._area()
+        self._exit_active = bool(area and area.exit_time)
+        self._last_insert = area.insert if area else None
         # comando appena mandato: (stato atteso "Dis"/"Tot"/..., scadenza) finche' la centrale non conferma
         self._pending: tuple[str, float] | None = None
         duid = entry.data[CONF_DUID]
@@ -138,12 +145,36 @@ class ByAlarmPanel(CoordinatorEntity[ByAlarmCoordinator], AlarmControlPanelEntit
             return AlarmControlPanelState(self._partials[area.insert])
         return _STATE_MAP.get(area.insert)
 
+    def _update_exit_estimate(self) -> None:
+        if not self._exit_seconds:
+            return
+        coord = self.coordinator
+        area = self._area()
+        session = getattr(getattr(coord, "client", None), "ws_sessions", None)
+        valid = coord.last_update_success and area and coord.data.saig2
+        if (not valid or session != self._exit_session
+                or (area.insert == "Dis" and self._last_insert != "Dis")):
+            self._exit_end = self._arm_requested = None
+        elif not area.exit_time:
+            self._exit_end = None
+        elif not self._exit_active:
+            start = self._arm_requested
+            if area.idsf in getattr(coord, "live_exit_starts", ()):
+                start = time.time()
+            if start is not None:
+                self._exit_end = start + self._exit_seconds
+        self._exit_active = bool(valid and area.exit_time)
+        self._last_insert = area.insert if valid else None
+        self._exit_session = session
+
     @callback
     def _handle_coordinator_update(self) -> None:
+        self._update_exit_estimate()
         if self._pending:
             area = self._area()
             if (area and area.insert == self._pending[0]) or time.monotonic() >= self._pending[1]:
                 self._pending = None
+                self._arm_requested = None
         super()._handle_coordinator_update()
 
     @property
@@ -169,6 +200,13 @@ class ByAlarmPanel(CoordinatorEntity[ByAlarmCoordinator], AlarmControlPanelEntit
             attrs["zone_in_memoria"] = in_memoria
             attrs["stato_area"] = area.area_states  # "Burglar" (intrusione), "Technical" (tecnico), "Memory"
             attrs["tempo_di_uscita"] = area.exit_time
+            if self._entry.options.get(CONF_EXTENDED_DIALOG) is True:
+                attrs["byalarm_extended_dialog"] = True
+                if self._exit_seconds:
+                    attrs["estimated_exit_duration"] = self._exit_seconds
+            if (area.exit_time and self.alarm_state == AlarmControlPanelState.ARMING
+                    and self._exit_end is not None and self._exit_end > time.time()):
+                attrs["estimated_exit_end"] = self._exit_end
             attrs["raw_insert_state"] = area.raw_insert_state
             attrs["available_insert_modes"] = list(area.insert_modes)
             attrs["partial_mode_mapping"] = dict(self._partials)
@@ -259,11 +297,13 @@ class ByAlarmPanel(CoordinatorEntity[ByAlarmCoordinator], AlarmControlPanelEntit
         arming_plus = target != "Dis" and self._saig2_modes() is not None
         before = self._active_zone_ids() if arming_plus else set()
         # subito "in corso" sul pannello: la conferma della centrale arriva dopo qualche secondo
+        self._arm_requested = time.time() if arming_plus and self._exit_seconds else None
         self._pending = (target, time.monotonic() + CONFIRM_TIMEOUT)
         self.async_write_ha_state()
         try:
             await coro
         except Exception as err:
+            self._arm_requested = None
             self._pending = None
             self.async_write_ha_state()
             if isinstance(err, ByAlarmError):

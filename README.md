@@ -179,6 +179,10 @@ For example, assigning Partial B to Night changes its tooltip to
 "Night (Partial B)". The native tile controls which buttons are available
 for the area. The card keeps the native SAIG2 icons.
 
+| Disarmed | Armed Night |
+| --- | --- |
+| ![Compact card with Disarm selected](docs/images/card-disarmed.png) | ![Compact card with Night selected and a green shield](docs/images/card-night.png) |
+
 To use it, manually add a card to your dashboard (card YAML mode, or "Add
 card" -> search for "Vimar By-alarm Card" if it shows up in the list):
 
@@ -196,7 +200,16 @@ If any zone is open or tampered, all arm buttons (except
 Disarm) turn to the theme's warning color and their tooltip gets the list
 of affected zones appended — buttons are never disabled, since the
 protocol doesn't expose which arm mode(s) a given zone would actually
-block. Set `show_zones: false` to turn this warning off entirely.
+block.
+
+With the extended dialog enabled on SAIG2, the compact card shows non-empty counts on the right for alarm
+or memory zones (red), open zones (blue) and excluded zones (purple).
+Hover over a badge to see the zone names. An area alarm or memory
+without a zone count shows `!`. The optional
+exit countdown always comes last. Set `show_zones: false` to hide the
+zone badges and button warnings while keeping the countdown.
+
+![Disarmed By-alarm card with one zone in alarm memory (red) and two open zones (blue)](docs/images/card-badges.png)
 
 ## Optional: bridging to Alarmo
 
@@ -365,6 +378,56 @@ For **original SAIG** gateways, the mapping remains fixed:
 | Totale | Armed Away |
 | Interno | Armed Home |
 | Parziale | Armed Night |
+
+## Estimated exit countdown on By-alarm Plus
+
+In the integration's **Configure** dialog, set **Estimated exit delay in
+seconds** to the duration configured on your panel. The setting applies to
+all areas. The default of **0** disables the countdown. It does not change
+the panel's timing.
+
+The custom `byalarm-card` shows an estimated time such as **≈ 1:15** during
+the exit phase. Each area tracks its own start. Live updates can capture
+starts from other devices. With polling alone, an arming command from Home
+Assistant supplies the start time if the panel confirms the exit phase
+while the command is pending. A session change or a missed start leaves
+the panel state visible without an estimate.
+
+The card uses `estimated_exit_end` (Unix seconds) and the browser clock.
+It stops counting when the panel reports an early end or disarm. At zero
+the estimate disappears, even if the panel still reports `arming`. Always
+use the panel state to confirm arming. Instant partials show no countdown.
+No extra polling or per-second Home Assistant state updates are required.
+
+## Extended By-alarm dialog (SAIG2)
+
+In **Configure**, enable **Use the extended By-alarm dialog, shield colors and badges**
+to replace More info for that gateway. With this option off (default), the compact
+card keeps its native shield colors and shows no badges. Original SAIG cards
+always retain this appearance. The countdown setting remains independent. No extra integration
+or dashboard YAML is required. Reload the dashboard after updating the card.
+
+The dialog shows the estimated exit countdown when available, area-specific alarm
+controls, alarm memory, open zones and excluded zones. The lists are read-only.
+An excluded zone may also be open. Choose **Open native panel** for the
+standard Home Assistant dialog, including history and settings.
+
+| Arming with exit countdown | Disarmed with alarm memory |
+| --- | --- |
+| <img src="docs/images/extended-arming.png" alt="Arming with an estimated 1 minute and 57 seconds remaining" width="360"> | <img src="docs/images/extended-alarm-memory.png" alt="Disarmed panel with a red shield and one zone listed under Alarm memory" width="360"> |
+
+The orange ring on the left shows the estimated exit countdown. On the
+right, the panel is **disarmed** and the red shield highlights a stored
+alarm. The **Alarm memory** row identifies the affected zone.
+Open zones appear in blue and excluded zones in purple. When both are
+present, the shield is split between blue and purple. An active alarm
+or stored alarm takes priority and turns the whole shield red.
+
+When enabled, the integration also registers the module outside Lovelace.
+Reload the frontend before testing a direct link to the device page.
+The module handles `hass-more-info` and `show-dialog` for the standard
+entity info view. Settings, history and views that bypass these events
+continue to use the native panel. Frontend changes may affect interception.
 
 ## Real-time updates on By-alarm Plus
 

@@ -11,6 +11,8 @@ CONF_AREA_IDSF = "area_idsf"
 CONF_LIVE_PUSH = "live_push"
 CONF_CLIENT_PROFILE = "client_profile"
 DEFAULT_LIVE_PUSH = False
+CONF_EXTENDED_DIALOG = "extended_dialog"
+CONF_EXIT_SECONDS = "exit_delay_seconds"
 
 DEFAULT_PORT = 20615
 DEFAULT_SCAN_INTERVAL = 30  # secondi

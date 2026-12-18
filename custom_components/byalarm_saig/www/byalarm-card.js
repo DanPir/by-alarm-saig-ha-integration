@@ -58,6 +58,22 @@ class ByAlarmCard extends HTMLElement {
 
       this.innerHTML = "";
       this.appendChild(this._innerCard);
+      this.style.position = "relative";
+      this.style.display = "block";
+      this._indicators = document.createElement("div");
+      this._indicators.style.cssText = "position:absolute;inset-inline-end:12px;top:17px;" +
+        "display:flex;align-items:center;gap:4px;pointer-events:none;white-space:nowrap;" +
+        "font-size:12px;font-weight:500;line-height:20px;font-variant-numeric:tabular-nums;";
+      this.appendChild(this._indicators);
+      this._clock = document.createElement("span");
+      this._clock.hidden = true;
+      this._clock.style.cssText = "background:var(--primary-background-color);color:var(--primary-text-color);" +
+        "border-radius:12px;padding:2px 6px;";
+      this._indicators.appendChild(this._clock);
+      this._sizeObserver = new ResizeObserver(() => this._fitIndicators());
+      this._observeSize();
+      this._updateBadges();
+      this._updateClock();
 
       this._built = true;
       // il componente nativo fa il suo render interno in modo asincrono:
@@ -78,10 +94,95 @@ class ByAlarmCard extends HTMLElement {
     }, 100);
   }
 
+  connectedCallback() {
+    this._observeSize();
+    this._updateClock();
+  }
+
+  _observeSize() {
+    if (!this.isConnected || !this._sizeObserver) return;
+    this._sizeObserver.observe(this);
+    this._sizeObserver.observe(this._indicators);
+  }
+
+  _fitIndicators() {
+    if (!this._indicators) return;
+    const badges = [...this._indicators.children].filter(el => el !== this._clock);
+    const budget = this.clientWidth - 180 - (this._clock.hidden ? 0 : this._clock.offsetWidth + 4);
+    const compact = badges.length * 48 > budget;
+    for (const badge of badges) {
+      badge.firstElementChild.style.display = compact ? "none" : "inline-flex";
+    }
+    const info = this._innerCard.shadowRoot?.querySelector("ha-tile-info, .info");
+    if (info) {
+      const width = this._indicators.offsetWidth;
+      info.style.marginInlineEnd = width ? (width + 8) + "px" : "";
+    }
+  }
+
+  _updateBadges() {
+    if (!this._indicators) return;
+    const panel = this._hass?.states[this._config.entity];
+    const badges = panel?.attributes?.byalarm_extended_dialog !== true || this._config.show_zones === false ? [] :
+      byAlarmBadges(panel, this._hass?.language?.startsWith("it"));
+    const nodes = badges.map(({ label, icon, value, color, names }) => {
+      const badge = document.createElement("button");
+      badge.type = "button";
+      badge.style.cssText = "font:inherit;box-sizing:content-box;display:inline-flex;align-items:center;justify-content:center;gap:3px;" +
+        "border-radius:12px;min-width:10px;padding:1px 5px;border:1px solid currentColor;" +
+        "background:var(--card-background-color);";
+      badge.style.color = color;
+      badge.style.color = `color-mix(in srgb, ${color} 62%, var(--primary-text-color))`;
+      badge.style.background = `color-mix(in srgb, ${color} 12%, var(--card-background-color))`;
+      badge.title = [`${label}: ${value}`, ...names].join("\n");
+      badge.setAttribute("aria-label", badge.title);
+      if (window.matchMedia?.("(any-hover: hover)").matches) {
+        badge.style.pointerEvents = "auto";
+        badge.style.cursor = "pointer";
+      }
+      badge.onclick = () => this.dispatchEvent(new CustomEvent("hass-more-info", {
+        bubbles: true, composed: true, detail: { entityId: this._config.entity },
+      }));
+      const symbol = document.createElement("ha-icon");
+      symbol.icon = icon;
+      symbol.style.cssText = "--mdc-icon-size:14px;align-items:center;pointer-events:none;";
+      badge.append(symbol, String(value));
+      return badge;
+    });
+    this._indicators.replaceChildren(...nodes, this._clock);
+    this._fitIndicators();
+  }
+
+  disconnectedCallback() {
+    this._sizeObserver?.disconnect();
+    clearTimeout(this._clockTimer);
+    clearTimeout(this._patchTimer);
+  }
+
+  _updateClock() {
+    clearTimeout(this._clockTimer);
+    if (!this._clock || !this.isConnected) return;
+    const panel = this._hass?.states[this._config.entity];
+    const clock = panel && byAlarmCountdown(panel, Date.now() / 1000);
+    if (!clock) {
+      this._clock.hidden = true;
+      return;
+    }
+    this._clock.textContent = clock.text;
+    const label = this._hass.language?.startsWith("it") ? "Tempo di uscita stimato" : "Estimated exit time";
+    this._clock.setAttribute("aria-label", `${label} ${clock.text}`);
+    this._clock.hidden = false;
+    this._clockTimer = setTimeout(() => this._updateClock(), clock.nextTick);
+  }
+
   set hass(hass) {
     const changed = this._hass?.states[this._config?.entity] !== hass.states[this._config?.entity]
       || this._hass?.language !== hass.language;
     this._hass = hass;
+    if (changed) {
+      this._updateBadges();
+      this._updateClock();
+    }
     if (this._innerCard) {
       this._innerCard.hass = hass;
     }
@@ -100,7 +201,23 @@ class ByAlarmCard extends HTMLElement {
    * retry di _schedulePatch).
    */
   _applyPatches() {
-    return this._patchOptions();
+    this._fitIndicators();
+    const ready = this._patchOptions();
+    const panel = this._hass?.states[this._config.entity];
+    if (!this._innerCard || panel?.attributes?.byalarm_extended_dialog !== true) {
+      this._restoreShield?.();
+      this._restoreShield = null;
+      return ready;
+    }
+    const icon = this._deepQueryAll(this._innerCard, "ha-state-icon")[0] ||
+      this._deepQueryAll(this._innerCard, "ha-tile-icon")[0];
+    this._restoreShield?.();
+    this._restoreShield = null;
+    if (!icon) return false;
+    const restore = [];
+    this._restoreShield = () => restore.forEach(undo => undo());
+    const tone = byAlarmTone(panel.state, byAlarmSummary(panel.attributes));
+    return paintByAlarmShield(icon, tone, restore) && ready;
   }
 
   /**
@@ -214,11 +331,362 @@ class ByAlarmCard extends HTMLElement {
   }
 }
 
-customElements.define("byalarm-card", ByAlarmCard);
+if (!customElements.get?.("byalarm-card")) customElements.define("byalarm-card", ByAlarmCard);
 
 window.customCards = window.customCards || [];
-window.customCards.push({
+if (!window.customCards.some(card => card.type === "byalarm-card")) window.customCards.push({
   type: "byalarm-card",
   name: "Vimar By-alarm Card",
   description: "Card nativa Home Assistant con tooltip personalizzati e zone aperte",
 });
+
+// Opt-in Lovelace enhancement. Leave unrecognized events to the HA frontend.
+function byAlarmPanel(hass, id) {
+  if (typeof id !== "string" || !id.startsWith("alarm_control_panel.")) return;
+  const panel = hass?.states?.[id];
+  if (panel?.attributes?.byalarm_extended_dialog === true &&
+      !["unknown", "unavailable"].includes(panel.state)) return panel;
+}
+
+function byAlarmSummary(attrs) {
+  const names = value => Array.isArray(value) ? value.filter(v => typeof v === "string") : [];
+  const memory = names(attrs.zone_in_memoria);
+  return {
+    active: attrs.allarme_in_memoria === true || memory.length > 0,
+    memory,
+    last: names(attrs.zone_ultimo_allarme),
+    opened: names(attrs.zone_aperte),
+    excluded: names(attrs.zone_escluse),
+  };
+}
+
+function byAlarmCountdown(panel, now) {
+  const { estimated_exit_end: end, estimated_exit_duration: duration, tempo_di_uscita: exit } = panel.attributes;
+  if (panel.state !== "arming" || exit !== true || !Number.isFinite(end) || end <= now) return;
+  const seconds = Math.ceil(end - now);
+  return {
+    nextTick: Math.ceil((end - now - seconds + 1) * 1000),
+    text: `≈ ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`,
+    progress: duration > 0 ? Math.min(1, (end - now) / duration) : 0,
+  };
+}
+
+const alarmTones = { memory: "#d32f2f", opened: "#1565c0", excluded: "#8e44c5" };
+
+function byAlarmBadges(panel, it) {
+  if (!panel || ["unknown", "unavailable"].includes(panel.state)) return [];
+  const data = byAlarmSummary(panel.attributes);
+  const badges = [];
+  if (data.active || panel.state === "triggered") {
+    const alarm = panel.state === "triggered";
+    const names = alarm ? data.last : data.memory;
+    badges.push({ label: alarm ? (it ? "Allarme" : "Alarm") : (it ? "Memoria allarme" : "Alarm memory"),
+      icon: "mdi:alarm-light", value: names.length || "!", names, color: alarmTones.memory });
+  }
+  if (data.opened.length) badges.push({ label: it ? "Zone aperte" : "Open zones",
+    icon: "mdi:door-open", value: data.opened.length, names: data.opened, color: alarmTones.opened });
+  if (data.excluded.length) badges.push({ label: it ? "Zone escluse" : "Excluded zones",
+    icon: "mdi:shield-off-outline", value: data.excluded.length, names: data.excluded, color: alarmTones.excluded });
+  return badges;
+}
+
+function byAlarmTone(state, data) {
+  if (state === "triggered" || data.active) return alarmTones.memory;
+  if (data.opened.length && data.excluded.length) return "split";
+  if (data.opened.length) return alarmTones.opened;
+  if (data.excluded.length) return alarmTones.excluded;
+  if (["disarmed", "unknown", "unavailable"].includes(state)) return "#9e9e9e";
+  if (state.startsWith("armed_")) return "#43a047";
+  return "#ef9a16";
+}
+
+// Keep HA's actual shield path (including the moon for Night). A CSS color
+// cannot contain a gradient, so put the paint server in the same SVG tree.
+let shieldSerial = 0;
+function paintByAlarmShield(icon, tone, restore) {
+  const paint = (style, property, value) => {
+    if (restore) {
+      const original = style.getPropertyValue(property);
+      const priority = style.getPropertyPriority(property);
+      restore.push(() => style.setProperty(property, original, priority));
+    }
+    style.setProperty(property, value, "important");
+  };
+  const color = tone === "split" ? alarmTones.opened : tone;
+  paint(icon.style, "color", color);
+  let node = icon;
+  while (node) {
+    const root = node.shadowRoot || node;
+    const svg = root.querySelector("svg");
+    if (svg) {
+      const paths = svg.querySelectorAll('path:not([fill="none"])');
+      if (!paths.length) return false;
+      let gradient = svg.querySelector("linearGradient[data-byalarm]");
+      if (tone === "split" && !gradient) {
+        gradient = document.createElementNS(svg.namespaceURI, "linearGradient");
+        gradient.id = "byalarm-shield-" + ++shieldSerial;
+        gradient.setAttribute("data-byalarm", "");
+        for (const fill of [alarmTones.opened, alarmTones.excluded]) {
+          const stop = document.createElementNS(svg.namespaceURI, "stop");
+          stop.setAttribute("offset", "50%");
+          stop.setAttribute("stop-color", fill);
+          gradient.appendChild(stop);
+        }
+        svg.appendChild(gradient);
+        restore?.push(() => gradient.remove());
+      }
+      if (tone !== "split") gradient?.remove();
+      const fill = tone === "split" ? "url(#" + gradient.id + ")" : color;
+      for (const path of paths) paint(path.style, "fill", fill);
+      return true;
+    }
+    node = root.querySelector("ha-state-icon, ha-icon, ha-svg-icon");
+  }
+  return false;
+}
+
+const alarmActions = {
+  disarmed: ["alarm_disarm", "mdi:shield-off-outline", "Disarm", "Disinserisci"],
+  armed_away: ["alarm_arm_away", "mdi:lock", "Away", "Totale"],
+  armed_night: ["alarm_arm_night", "mdi:weather-night", "Night", "Notte"],
+  armed_home: ["alarm_arm_home", "mdi:home", "Home", "Casa"],
+  armed_vacation: ["alarm_arm_vacation", "mdi:airplane", "Vacation", "Vacanza"],
+  armed_custom_bypass: ["alarm_arm_custom_bypass", "mdi:shield-half-full", "Custom bypass", "Bypass personalizzato"],
+};
+
+function byAlarmModes(panel) {
+  const a = panel.attributes;
+  if (!Array.isArray(a.available_insert_modes) || a.code_format || a.code_arm_required) return [];
+  const allowed = new Set(a.available_insert_modes);
+  const modes = [];
+  if (allowed.has("Dis")) modes.push("disarmed");
+  if (panel.state !== "disarmed") return modes;
+  for (const key of ["ParA", "ParB", "ParC", "ParD"]) {
+    const mode = a.partial_mode_mapping?.[key];
+    if (allowed.has(key) && mode?.startsWith("armed_") && Object.hasOwn(alarmActions, mode))
+      modes.push(mode);
+  }
+  if (allowed.has("Tot")) modes.push("armed_away");
+  return [...new Set(modes)];
+}
+
+function openByAlarmDialog(root, id, openNative) {
+  const host = document.createElement("div");
+  const shadow = host.attachShadow({ mode: "open" });
+  // Static markup only. All gateway-provided strings go through textContent.
+  shadow.innerHTML = `
+    <style>
+      dialog { width:min(440px,94vw); max-width:94vw; max-height:88dvh; box-sizing:border-box;
+        border:0; border-radius:24px; padding:20px; color:var(--primary-text-color);
+        background:var(--ha-card-background,var(--card-background-color,#fff));
+        font:var(--ha-font-size-m,14px)/1.45 var(--ha-font-family-body,Roboto,sans-serif);
+        overscroll-behavior:contain; box-shadow:0 12px 48px #0004 }
+      dialog::backdrop { background:#0008 }
+      header,section { display:flex; align-items:center; gap:12px }
+      header strong { flex:1; font-size:19px; overflow-wrap:anywhere }
+      button { cursor:pointer; font:inherit; color:var(--primary-color); background:transparent;
+        border:0; min-height:44px; padding:0 10px; border-radius:12px }
+      button:hover { background:var(--secondary-background-color) }
+      #close { font-size:26px; width:44px; color:inherit }
+      #status { text-align:center; font-size:23px; margin:10px 0 }
+      #ring { margin:12px auto; width:116px; height:116px; border-radius:50%; display:grid;
+        place-items:center; background:conic-gradient(transparent var(--progress,0%),var(--divider-color) 0),var(--track) }
+      #center { display:grid; place-content:center; justify-items:center; width:104px; height:104px;
+        border-radius:50%; background:var(--card-background-color); font-size:21px;
+        font-variant-numeric:tabular-nums }
+      ha-icon { color:var(--accent); --mdc-icon-size:38px }
+      #controls { display:grid; grid-template-columns:repeat(auto-fit,minmax(92px,1fr)); gap:6px; margin:16px 0 }
+      #controls button { background:var(--secondary-background-color); color:inherit;
+        display:grid; justify-items:center; align-content:center; gap:4px; padding:10px 4px; overflow-wrap:anywhere }
+      #controls button:hover:not(:disabled) { box-shadow:inset 0 0 0 2px var(--primary-color) }
+      #controls button:disabled { opacity:.55; cursor:default }
+      #controls button[aria-pressed=true] { background:#9e9e9e; color:#111; opacity:1 }
+      #controls ha-icon { color:inherit; --mdc-icon-size:24px }
+      #error { color:var(--error-color); overflow-wrap:anywhere }
+      section { border-top:1px solid var(--divider-color); padding:12px 0 }
+      section div { flex:1; overflow-wrap:anywhere }
+      section span { color:var(--secondary-text-color); display:block }
+      section b { padding:3px 10px; border-radius:16px; background:var(--secondary-background-color) }
+      section ha-icon { --mdc-icon-size:24px; color:var(--secondary-text-color) }
+      section.active ha-icon { color:var(--tone) }
+      section.active b { background:var(--tone); color:var(--ink) }
+      footer { text-align:end }
+    </style>
+    <dialog aria-labelledby="name">
+      <header><strong id="name"></strong><button id="close" autofocus>×</button></header>
+      <div id="status" role="status"></div>
+      <div id="ring"><div id="center"><ha-icon></ha-icon><div id="time"></div></div></div>
+      <div id="controls"></div><div id="error" role="alert"></div><div id="summary"></div>
+      <footer><button id="native"></button></footer>
+    </dialog>`;
+  const $ = sel => shadow.querySelector(sel);
+  const dialog = $("dialog");
+  let timer, last, language, sending = false, controlsKey;
+  const cleanup = () => {
+    clearInterval(timer);
+    host.remove();
+  };
+  const native = () => {
+    dialog.close();
+    cleanup();
+    openNative();
+  };
+  function render() {
+    const hass = root.hass;
+    const panel = byAlarmPanel(hass, id);
+    if (!panel) { dialog.close(); return; }
+    const it = hass.language?.startsWith("it");
+    const a = panel.attributes;
+    const modes = byAlarmModes(panel);
+    const key = JSON.stringify([modes, panel.state, it, sending]);
+    if (controlsKey !== key) {
+      controlsKey = key;
+      const controls = $("#controls");
+      controls.replaceChildren();
+      for (const mode of modes) {
+        const [service, icon, en, italian] = alarmActions[mode];
+        const button = document.createElement("button");
+        button.type = "button";
+        button.innerHTML = "<ha-icon></ha-icon><span></span>";
+        button.querySelector("ha-icon").icon = icon;
+        button.querySelector("span").textContent = it ? italian : en;
+        button.setAttribute("aria-pressed", String(mode === panel.state));
+        button.disabled = sending || mode === panel.state || panel.state === "disarming";
+        button.onclick = async () => {
+          const current = byAlarmPanel(root.hass, id);
+          if (sending || !current || current.state === mode || current.state === "disarming" ||
+              !byAlarmModes(current).includes(mode)) return;
+          sending = true;
+          $("#error").textContent = "";
+          render();
+          try {
+            await root.hass.callService("alarm_control_panel", service, { entity_id: id });
+          } catch (error) {
+            $("#error").textContent = error.message || (it ? "Comando rifiutato" : "Command rejected");
+          } finally {
+            sending = false;
+            if (dialog.open) render();
+          }
+        };
+        controls.appendChild(button);
+      }
+    }
+    const clock = byAlarmCountdown(panel, Date.now() / 1000);
+    const text = clock?.text || "";
+    if ($("#time").textContent !== text) $("#time").textContent = text;
+    $("#ring").style.setProperty("--progress", clock ? clock.progress * 100 + "%" : "100%");
+    const data = byAlarmSummary(a);
+    const tone = byAlarmTone(panel.state, data);
+    const shield = $("#center ha-icon");
+    if (panel === last && language === hass.language) {
+      paintByAlarmShield(shield, tone);
+      return;
+    }
+    last = panel;
+    language = hass.language;
+    $("#name").textContent = a.friendly_name || id;
+    $("#close").ariaLabel = it ? "Chiudi" : "Close";
+    $("#native").textContent = it ? "Apri pannello nativo" : "Open native panel";
+    $("#status").textContent = hass.formatEntityState?.(panel) || panel.state;
+    const alarm = panel.state === "triggered";
+    const busy = ["arming", "disarming", "pending"].includes(panel.state);
+    $("#ring").style.setProperty("--track", tone === "split"
+      ? `linear-gradient(to right, ${alarmTones.opened} 50%, ${alarmTones.excluded} 50%)` : tone);
+    shield.icon = alarm ? "mdi:shield-alert" : panel.state === "disarmed" ?
+      "mdi:shield-off-outline" : busy ? "mdi:shield-half-full" : "mdi:shield-check";
+    paintByAlarmShield(shield, tone);
+    const summary = $("#summary");
+    summary.replaceChildren();
+    function row(title, names, active, icon, tone, empty, ink = "#fff") {
+      const section = document.createElement("section");
+      section.innerHTML = "<ha-icon></ha-icon><div><strong></strong><span></span></div><b></b>";
+      section.querySelector("ha-icon").icon = icon;
+      section.style.setProperty("--ink", ink);
+      section.classList.toggle("active", active);
+      section.style.setProperty("--tone", tone);
+      section.querySelector("strong").textContent = title;
+      section.querySelector("span").textContent = names.join(" · ") || empty;
+      section.querySelector("b").textContent = active && !names.length ? "!" : String(names.length);
+      summary.appendChild(section);
+    }
+    const none = it ? "Nessuna" : "None";
+    row(it ? "Memoria allarme" : "Alarm memory", data.memory, data.active, "mdi:alarm-light", alarmTones.memory,
+      data.active ? (it ? "Memoria di area" : "Area memory") : none);
+    if (data.active && !data.memory.length && data.last.length) {
+      row(it ? "Ultimo allarme" : "Last alarm", data.last, false, "mdi:history", "", none);
+    }
+    row(it ? "Zone aperte" : "Open zones", data.opened, !!data.opened.length, "mdi:door-open", alarmTones.opened, none);
+    row(it ? "Zone escluse" : "Excluded zones", data.excluded, !!data.excluded.length, "mdi:shield-off-outline", alarmTones.excluded, none);
+  }
+  $("#close").onclick = () => dialog.close();
+  $("#native").onclick = native;
+  dialog.onclose = cleanup;
+  dialog.onclick = event => {
+    if (event.target !== dialog) return;
+    const r = dialog.getBoundingClientRect();
+    if (event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom)
+      dialog.close();
+  };
+  try {
+    document.body.appendChild(host);
+    render();
+    dialog.showModal();
+    timer = setInterval(() => {
+      if (!dialog.open || !host.isConnected || !root.isConnected) return cleanup();
+      try { render(); } catch { native(); }
+    }, 250);
+  } catch (error) {
+    cleanup();
+    throw error;
+  }
+  return dialog;
+}
+
+function byAlarmDialogTarget(event) {
+  const detail = event.detail;
+  if (!detail || event.defaultPrevented || detail.byalarmNative) return;
+  const direct = event.type === "show-dialog";
+  if (direct && detail.dialogTag !== "ha-more-info-dialog") return;
+  const params = direct ? detail.dialogParams : detail;
+  if (!params?.entityId || params.byalarmNative || params.fromUrl) return;
+  if ((params.view ?? params.tab ?? "info") !== "info") return;
+  return params.entityId;
+}
+
+let byAlarmDialog, openingNative = false;
+function handleByAlarmDialog(event) {
+  if (openingNative) return;
+  const id = byAlarmDialogTarget(event);
+  if (!id) return;
+  const root = document.querySelector("home-assistant");
+  if (!byAlarmPanel(root?.hass, id)) return;
+  const source = event.composedPath()[0];
+  const { type, detail } = event;
+  const openNative = () => {
+    openingNative = true;
+    try {
+      (source?.isConnected ? source : root).dispatchEvent(new CustomEvent(type, {
+        bubbles:true, composed:true, cancelable:true, detail:{...detail, byalarmNative:true},
+      }));
+    } finally {
+      openingNative = false;
+    }
+  };
+  try {
+    const previous = byAlarmDialog;
+    byAlarmDialog = openByAlarmDialog(root, id, openNative);
+    previous?.close();
+    event.stopImmediatePropagation();
+    event.preventDefault();
+  } catch (error) {
+    console.warn("By-alarm dialog unavailable, using native dialog", error);
+  }
+}
+
+// Lovelace and the global frontend may load different revisions during an upgrade.
+const dialogHandler = Symbol.for("byalarm_saig.moreInfo");
+for (const type of ["hass-more-info", "show-dialog"]) {
+  if (window[dialogHandler]) window.removeEventListener(type, window[dialogHandler], true);
+  window.addEventListener?.(type, handleByAlarmDialog, true);
+}
+window[dialogHandler] = handleByAlarmDialog;

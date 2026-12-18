@@ -6,12 +6,58 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 let Card;
-vm.runInNewContext(fs.readFileSync(path.join(__dirname,
-  "../custom_components/byalarm_saig/www/byalarm-card.js"), "utf8"), {
+const context = {
   HTMLElement: class {},
   window: {},
+  clearTimeout, setTimeout, Date,
   customElements: { define: (_, ctor) => { Card = ctor; } },
   document: { createElement: () => ({ tagName: "HA-ICON", style: {} }) },
+};
+vm.runInNewContext(fs.readFileSync(path.join(__dirname,
+  "../custom_components/byalarm_saig/www/byalarm-card.js"), "utf8"), context);
+
+test("device controls and dashboard use the same dialog, preserving other views", () => {
+  const entityId = "alarm_control_panel.demo";
+  const target = (detail, type = "hass-more-info") => context.byAlarmDialogTarget({ detail, type });
+  assert.equal(target({ entityId }), entityId);
+  assert.equal(target({ entityId, view: "info" }), entityId);
+  const dialog = { dialogTag: "ha-more-info-dialog", dialogParams: { entityId, view: "info" } };
+  assert.equal(target(dialog, "show-dialog"), entityId);
+  assert.equal(target({ ...dialog, byalarmNative: true }, "show-dialog"), undefined);
+  assert.equal(target({ ...dialog, dialogTag: "other-dialog" }, "show-dialog"), undefined);
+  assert.equal(target({ entityId, view: "settings" }), undefined);
+  assert.equal(target({ entityId, tab: "history" }), undefined);
+  assert.equal(target({ entityId, fromUrl: true }), undefined);
+});
+
+test("extended dialog only accepts enabled, available alarm panels", () => {
+  const id = "alarm_control_panel.test";
+  const panel = { state: "disarmed", attributes: {} };
+  const hass = { states: { [id]: panel, "sensor.demo": panel } };
+  assert.equal(context.byAlarmPanel(hass, id), undefined);
+  panel.attributes.byalarm_extended_dialog = true;
+  assert.equal(context.byAlarmPanel(hass, id), panel);
+  assert.equal(context.byAlarmPanel(hass, "sensor.demo"), undefined);
+  panel.state = "unavailable";
+  assert.equal(context.byAlarmPanel(hass, id), undefined);
+});
+
+test("open and excluded lists can overlap, previous alarm is separate from memory", () => {
+  const data = context.byAlarmSummary({ zone_aperte: ["A", "B"], zone_escluse: ["B"],
+    zone_ultimo_allarme: ["C"], allarme_in_memoria: false });
+  assert.equal(data.active, false);
+  assert.equal(data.memory.length, 0);
+  assert.equal(data.opened.length, 2);
+  assert.equal(data.excluded[0], "B");
+  assert.equal(context.byAlarmSummary({ allarme_in_memoria: true }).active, true);
+});
+
+test("progress uses configured duration and stops when the exit signal clears", () => {
+  const panel = { state: "arming", attributes: { tempo_di_uscita: true,
+    estimated_exit_end: 200, estimated_exit_duration: 90 } };
+  assert.equal(context.byAlarmCountdown(panel, 155).progress, 0.5);
+  panel.attributes.tempo_di_uscita = false;
+  assert.equal(context.byAlarmCountdown(panel, 156), undefined);
 });
 
 function fixture(config = {}) {
@@ -79,4 +125,141 @@ test("original SAIG keeps the perimeter icon and labels", () => {
   card._patchOptions();
   assert.equal(buttons.armed_home.title, "Perimetrale (INT)");
   assert.equal(buttons.armed_home.icon.icon, "mdi:dots-square");
+});
+
+test("estimated exit clock follows panel state and expires without changing it", (t) => {
+  const { card, attributes } = fixture();
+  const panel = card._hass.states.panel;
+  t.mock.method(Date, "now", () => 100000);
+  card.isConnected = true;
+  card._clock = { setAttribute() {} };
+  panel.state = "arming";
+  attributes.tempo_di_uscita = true;
+  card._updateClock();
+  assert.equal(card._clock.hidden, true);
+  attributes.estimated_exit_end = 220;
+  card._updateClock();
+  assert.equal(card._clock.textContent, "≈ 2:00");
+  assert.equal(card._clock.hidden, false);
+  panel.state = "armed_away";
+  card._updateClock();
+  assert.equal(card._clock.hidden, true);
+  panel.state = "arming";
+  attributes.estimated_exit_end = 99;
+  card._updateClock();
+  assert.equal(card._clock.hidden, true);
+  assert.equal(panel.state, "arming");
+  card.disconnectedCallback();
+});
+
+test("dialog respects area permissions and partial assignments", () => {
+  const panel = { state: "disarmed", attributes: {
+    available_insert_modes: ["Dis", "Tot", "ParA"],
+    partial_mode_mapping: { ParA: "armed_night", ParB: "armed_home" },
+  }};
+  assert.equal(context.byAlarmModes(panel).join(), "disarmed,armed_night,armed_away");
+  panel.attributes.partial_mode_mapping.ParA = "armed_home";
+  assert.equal(context.byAlarmModes(panel).join(), "disarmed,armed_home,armed_away");
+  panel.state = "arming";
+  assert.equal(context.byAlarmModes(panel).join(), "disarmed");
+  panel.attributes.available_insert_modes = ["Tot"];
+  assert.equal(context.byAlarmModes(panel).length, 0);
+  panel.state = "disarmed";
+  panel.attributes.code_format = "number";
+  assert.equal(context.byAlarmModes(panel).length, 0);
+});
+
+test("dialog orders partials by letter between Disarm and Away", () => {
+  const panel = { state: "disarmed", attributes: {
+    available_insert_modes: ["Tot", "ParD", "ParB", "Dis", "ParC", "ParA"],
+    partial_mode_mapping: { ParD: "armed_home", ParB: "armed_night",
+      ParC: "armed_custom_bypass", ParA: "armed_vacation" },
+  }};
+  assert.equal(context.byAlarmModes(panel).join(),
+    "disarmed,armed_vacation,armed_night,armed_custom_bypass,armed_home,armed_away");
+});
+
+test("compact badges count overlapping categories independently and hide stale counts", () => {
+  const panel = { state: "arming", attributes: {
+    zone_in_memoria: ["A"], zone_aperte: ["A", "B"], zone_escluse: ["B", "C", "D"],
+  }};
+  const badges = context.byAlarmBadges(panel, true);
+  assert.equal(badges.map(b => b.value).join(), "1,2,3");
+  assert.equal(badges.map(b => b.color).join(), "#d32f2f,#1565c0,#8e44c5");
+  assert.equal(badges[1].label, "Zone aperte");
+  panel.state = "unavailable";
+  assert.equal(context.byAlarmBadges(panel).length, 0);
+});
+
+test("compact card keeps the countdown last, including after a badge disappears", () => {
+  const { card, attributes } = fixture();
+  card._clock = {};
+  card._fitIndicators = () => {};
+  let children;
+  card._indicators = { replaceChildren: (...nodes) => { children = nodes; } };
+  const create = context.document.createElement;
+  context.document.createElement = () => ({ style: {}, append() {}, setAttribute() {} });
+  try {
+    attributes.zone_aperte = ["A"];
+    card._updateBadges();
+    assert.deepEqual(children, [card._clock]);
+    attributes.byalarm_extended_dialog = true;
+    card._updateBadges();
+    assert.equal(children.length, 2);
+    assert.equal(children[0].title, "Open zones: 1\nA");
+    assert.equal(children.at(-1), card._clock);
+    attributes.zone_aperte = [];
+    card._updateBadges();
+    assert.deepEqual(children, [card._clock]);
+  } finally {
+    context.document.createElement = create;
+  }
+});
+
+test("compact alarm badge distinguishes area memory from the last alarm", () => {
+  const panel = { state: "disarmed", attributes: { zone_ultimo_allarme: ["A", "B"] } };
+  assert.equal(context.byAlarmBadges(panel).length, 0);
+  panel.attributes.allarme_in_memoria = true;
+  assert.equal(context.byAlarmBadges(panel)[0].value, "!");
+  panel.state = "triggered";
+  assert.equal(context.byAlarmBadges(panel)[0].value, 2);
+});
+
+test("shield follows memory, open zones, exclusions and then panel state", () => {
+  const data = context.byAlarmSummary({});
+  const color = () => context.byAlarmTone("disarmed", data);
+  assert.equal(color(), "#9e9e9e");
+  assert.equal(context.byAlarmTone("armed_night", data), "#43a047");
+  data.excluded.push("A");
+  assert.equal(color(), "#8e44c5");
+  data.opened.push("B");
+  assert.equal(color(), "split");
+  assert.equal(context.byAlarmTone("armed_night", data), "split");
+  assert.equal(context.byAlarmTone("triggered", data), "#d32f2f");
+  assert.equal(context.byAlarmTone("disarmed", { ...data, excluded: [] }), "#1565c0");
+  data.active = true;
+  assert.equal(color(), "#d32f2f");
+  assert.equal(context.byAlarmTone("armed_away", data), "#d32f2f");
+});
+
+test("compact shield preserves the native style by default and restores it on opt-out", () => {
+  const { card, attributes } = fixture();
+  let color = "native";
+  const icon = { querySelector: () => null, style: {
+    getPropertyValue: () => color, getPropertyPriority: () => "",
+    setProperty: (_, value) => { color = value; }
+  } };
+  card._innerCard = {};
+  card._fitIndicators = () => {};
+  card._patchOptions = () => true;
+  card._deepQueryAll = () => [icon];
+  attributes.allarme_in_memoria = true;
+  card._applyPatches();
+  assert.equal(color, "native");
+  attributes.byalarm_extended_dialog = true;
+  card._applyPatches();
+  assert.equal(color, "#d32f2f");
+  delete attributes.byalarm_extended_dialog;
+  card._applyPatches();
+  assert.equal(color, "native");
 });

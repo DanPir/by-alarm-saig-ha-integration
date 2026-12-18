@@ -56,6 +56,7 @@ class ByAlarmCoordinator(DataUpdateCoordinator[SystemStatus]):
         self._zone_waiters: dict[asyncio.Future, tuple[int, set[int]]] = {}
         self._insert_versions: dict[int, int] = {}
         self._recovery_task: asyncio.Task | None = None
+        self.live_exit_starts: set[int] = set()
         self._published_session: int | None = None
         self._capture: Changes | None = None
         self._capture_session: int | None = None
@@ -148,7 +149,13 @@ class ByAlarmCoordinator(DataUpdateCoordinator[SystemStatus]):
         if changed or confirmed:
             # async_set_updated_data would postpone periodic reconciliation on every event.
             self.data = updated
-            self.async_update_listeners()
+            # Only a live edge gives a start time. A snapshot can arrive mid-exit.
+            self.live_exit_starts = {key for (key, field), value in changes.items()
+                                     if field == "SFE_State_ExitTimeBuzzer" and value is True}
+            try:
+                self.async_update_listeners()
+            finally:
+                self.live_exit_starts.clear()
 
     async def _read_snapshot(self) -> SystemStatus:
         """Overlay only fields received during this read, including registration."""
