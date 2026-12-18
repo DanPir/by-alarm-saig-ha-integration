@@ -594,6 +594,21 @@ test("arming title follows language and the configured mode label", () => {
   assert.equal(context.armingTitle("armed_home", true, { armed_home: "Perimetro" }), "Inserimento Perimetro");
 });
 
+test("original SAIG keeps native tile services and selection events", async t => {
+  const { card, dialog } = livePromptFixture(t);
+  card._hass.states.panel.attributes = { zone_aperte: ["Door"], supported_features: 6 };
+  assert.equal(card._tileHass(card._hass), card._hass);
+  card._armCompact = () => assert.fail("unexpected arming interception");
+  for (const type of ["click", "value-changed"]) {
+    await card._compactSelection({
+      type, composedPath: () => [{ id: "option-armed_away" }], detail: { value: "armed_away" },
+      stopImmediatePropagation: () => assert.fail("native event stopped"),
+      preventDefault: () => assert.fail("native selection cancelled"),
+    });
+  }
+  assert.ok(!dialog.open);
+});
+
 test("compact option stops native dispatch and reviews only the relevant door", async t => {
   const { card, attributes, buttons, list, dialog, push } = livePromptFixture(t);
   attributes.available_insert_modes = ["Dis", "ParA", "Tot"];

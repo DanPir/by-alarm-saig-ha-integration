@@ -19,6 +19,23 @@ def sample(mode="ParA", armed=(True, False)):
 
 
 class ProfileTests(unittest.TestCase):
+    def test_original_saig_rejects_exclusions_before_refresh_or_arm(self):
+        data = status([
+            {"sstype": "SS_Area", "idsf": 10, "name": "Casa", "elements": [
+                {"sfetype": "SFE_State_Insert", "value": "Dis"}]},
+            {"sstype": "SS_Service_Saig", "elements": []},
+        ])
+        self.assertFalse(data.saig2)
+        coord, (panel,) = setup(data, 10)
+        coord.async_refresh = AsyncMock()
+        coord.async_arm = AsyncMock()
+        for mode in ("Tot", "ParA", "ParB", "ParC", "ParD"):
+            for immediate in (False, True):
+                with self.subTest(mode=mode, immediate=immediate), self.assertRaises(HomeAssistantError):
+                    asyncio.run(panel.async_arm_with_exclusions(mode, immediate, "scope.1"))
+        coord.async_refresh.assert_not_awaited()
+        coord.async_arm.assert_not_called()
+
     def setUp(self):
         self.store = Mock()
         self.profiles = coord_mod.ZoneProfiles(self.store, None)
