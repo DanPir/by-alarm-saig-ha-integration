@@ -590,6 +590,20 @@ class TestComandoSaig2(unittest.TestCase):
                 asyncio.run(panel.async_arm_immediate(mode))
             self.assertEqual(coord.calls, [(mode, 10, True)])
 
+    def test_original_saig_rejects_immediate_without_arm_command(self):
+        data = status([
+            {"sstype": "SS_Area", "idsf": 10, "name": "A", "elements": [
+                {"sfetype": "SFE_State_Insert", "value": "Dis"}]},
+            {"sstype": "SS_Service_Saig", "elements": []},
+        ])
+        self.assertFalse(data.saig2)
+        coord, (panel,) = setup(data, 10)
+        self.assertEqual(panel.alarm_state, S.DISARMED)
+        for mode in ("Tot", "ParA", "ParB", "ParC", "ParD"):
+            with self.subTest(mode=mode), self.assertRaises(acp.HomeAssistantError):
+                asyncio.run(panel.async_arm_immediate(mode))
+        self.assertFalse(coord.calls)
+
     def test_immediate_denied(self):
         for modes, state in [(MODES_DIS_TOT.replace("true", "false"), "Dis"),
                              ('[{"mode":"Tot"}]', "Dis"), (MODES_DIS_TOT, "Tot")]:
