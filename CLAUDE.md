@@ -208,7 +208,7 @@ poi user se l'attach viene rifiutato).
    https://github.com/DanPir/by-alarm-saig-ha-integration, PR
    https://github.com/hacs/default/pull/10954 approvata e unita da frenck
    il 2026-10-24, quindi presente nella lista default (installabile senza
-   aggiungere il repository come custom). Ultima release: v0.9.10.
+   aggiungere il repository come custom). Ultima release: v0.9.11.
    Processo seguito, utile per le prossime release: bump di versione in
    `manifest.json`, commit + push, tag `vX.Y.Z`, attendere che HACS e
    hassfest siano verdi, poi pubblicare la release su GitHub (stessa
@@ -292,13 +292,24 @@ poi user se l'attach viene rifiutato).
     sensore batteria del comunicatore GSM (`sensor.py`), unita il 2026-12-15
     e rilasciata come v0.9.10. Sulla SAIG originale non cambia nulla (test
     `test_original_saig_omits_inserita`). Aggiunge `SAIG2_RESEARCH.md`.
-18. [DA FARE, UTENTE] Le credenziali reali (PIN, password dispositivo, ecc.)
-    erano nella docstring di `tools/byalarm_sai_client.py` dal primo commit
-    (repo pubblico); sostituite con segnaposto il 2026-12-15 (commit
-    43b8daf) ma restano nella cronologia git: cambiare il PIN sul pannello
-    (e la password del dispositivo se possibile) e aggiornare HA col reauth.
-    Backup su HA: `byalarm_saig.bak-pr6head-20261215` e
-    `byalarm_saig.bak-v0.9.7-20261214` (da cancellare quando l'utente conferma).
+18. [FATTO] Le credenziali reali erano nella docstring di
+    `tools/byalarm_sai_client.py` dal primo commit (repo pubblico); sostituite
+    con segnaposto il 2026-12-15 (commit 43b8daf) ma restano nella cronologia
+    git. L'utente ha confermato il 2026-12-18 di aver cambiato le credenziali.
+    Backup dell'integrazione sulla share di HA, da cancellare quando l'utente
+    conferma: `byalarm_saig.bak-v0.9.7-20261214`,
+    `byalarm_saig.bak-pr6head-20261215`, `byalarm_saig.bak-pr7head-20261218`.
+19. [FATTO] PR #9 (Mauxx91, Plus): countdown di uscita, dialog esteso
+    opzionale, colori e badge sulla card. Unita il 2026-12-18 e rilasciata
+    come v0.9.11. Colori e badge solo con l'opzione del dialog esteso (spenta
+    di default), su nostra richiesta: la card della SAIG originale resta
+    invariata (verificata sulla nostra SAIG: nessun badge, scudo e tooltip
+    come prima, 28 entita' disponibili).
+20. [APERTO] PR #11 (reset memoria allarme), #12 (inserimento immediato),
+    #13 (esclusioni temporanee): pila in bozza di Mauxx91, da rivedere e unire
+    una alla volta, ribasate su master. Chiesto: test che le nuove azioni
+    siano rifiutate sulla SAIG originale (dice di averlo verificato, aggiungera'
+    i test) e, per #13, niente modifiche a questo file (fatto).
 
 ## Sicurezza / cose a cui fare attenzione
 
