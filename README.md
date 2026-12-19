@@ -478,13 +478,22 @@ The module handles `hass-more-info` and `show-dialog` for the standard
 entity info view. Settings, history and views that bypass these events
 continue to use the native panel. Frontend changes may affect interception.
 
-## Real-time updates on By-alarm Plus
+## Real-time updates
 
 Real-time updates are off by default, including after an upgrade. To opt in,
 go to **Settings > Devices & services > Vimar By-alarm (SAIG) > Configure**
-and select **Enable real-time updates (By-alarm Plus / SAIG2 only)**.
-This option is available even without partial modes. Saving reloads the integration. Previously saved
-choices are preserved. Original SAIG gateways use polling only.
+and select **Enable real-time updates**. The option is available on both
+By-alarm Plus (SAIG2) and original SAIG gateways, even without partial modes.
+Saving reloads the integration. Previously saved choices are preserved.
+
+On **original SAIG** gateways, the integration subscribes to the arming
+state of each area (`SS_Area`), the zone flags (open, tamper, mask,
+excluded, timed) and the general system state (`SS_Service_Saig`: alarm,
+alarm memory, tamper, maintenance). Support on the original SAIG is
+**experimental**: if the gateway rejects the subscription, the integration
+keeps polling every 30 seconds exactly as before. Check
+`subscription.registration` and `live_push.applied` in the downloaded
+diagnostics to see whether events arrive.
 
 The integration requests only supported fields found during discovery.
 These include area arming and exit time, zone activity and alarm memory,

@@ -25,8 +25,8 @@
   "options": {
     "step": {
       "init": {
-        "title": "By-alarm Plus settings",
-        "description": "Full status is checked every 30 seconds. Choose a different mode for each partial across all areas. Choosing a mode assigned to a hidden partial swaps their assignments. Check existing automations after changes.",
+        "title": "By-alarm settings",
+        "description": "Full status is checked every 30 seconds. On By-alarm Plus, choose a different mode for each partial across all areas. Choosing a mode assigned to a hidden partial swaps their assignments. Check existing automations after changes.",
         "data": {
           "ParA": "Partial A",
           "ParB": "Partial B",
@@ -34,7 +34,7 @@
           "ParD": "Partial D",
           "exit_delay_seconds": "Estimated exit delay in seconds (0 disables countdown)",
           "extended_dialog": "Use the extended By-alarm dialog, shield colors and badges",
-          "live_push": "Enable real-time updates (By-alarm Plus / SAIG2 only)"
+          "live_push": "Enable real-time updates"
         }
       }
     },
@@ -44,7 +44,6 @@
     },
     "abort": {
       "unavailable": "Gateway data unavailable.",
-      "not_saig2": "These settings require a By-alarm Plus gateway.",
       "modes_changed": "Available modes changed. Reopen options."
     }
   },

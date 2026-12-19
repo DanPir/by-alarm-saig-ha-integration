@@ -89,9 +89,12 @@ class OptionsTests(unittest.IsolatedAsyncioTestCase):
         result = await self.flow.async_step_init({"live_push": False, "exit_delay_seconds": 75})
         self.assertEqual(result["data"]["exit_delay_seconds"], 75)
 
-    async def test_legacy_has_no_push_option(self):
+    async def test_original_saig_offers_only_push_option(self):
         self.status.saig2 = False
-        self.assertEqual(await self.flow.async_step_init(), {"reason": "not_saig2"})
+        form = await self.flow.async_step_init()
+        self.assertEqual(form["data_schema"], {("live_push", False): bool})
+        result = await self.flow.async_step_init({"live_push": True})
+        self.assertTrue(result["data"]["live_push"])
 
     async def test_invalid_mapping_keeps_disabled_toggle(self):
         self.status.areas[0].insert_modes = {"ParA": {}, "ParB": {}}
@@ -103,7 +106,7 @@ class OptionsTests(unittest.IsolatedAsyncioTestCase):
         for path in ("strings.json", "translations/it.json", "translations/en.json"):
             options = json.loads((Path(PKG) / path).read_bytes())["options"]
             self.assertEqual(set(options["step"]["init"]["data"]), {*partials.DEFAULT_MODES, "live_push", "exit_delay_seconds", "extended_dialog"})
-            self.assertIn("not_saig2", options["abort"])
+            self.assertNotIn("not_saig2", options["abort"])
 
 
 if __name__ == "__main__":

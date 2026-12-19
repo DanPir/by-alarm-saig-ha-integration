@@ -21,7 +21,8 @@ custom_components/byalarm_saig/   integrazione Home Assistant (HACS-ready)
   const.py
   coordinator.py                  DataUpdateCoordinator, polling ogni 30s
                                    (+ push opzionale e riconnessione)
-  push.py                         applica le notifiche changestatus (Plus)
+  push.py                         applica le notifiche changestatus
+                                   (SAIG originale e Plus)
   sensor.py                       batteria comunicatore GSM (Plus)
   ws_observer.py, diagnostics.py  contatori per la diagnostica scaricabile
   partial_modes.py                mappa parziali A-D -> modi HA (Plus)
@@ -208,7 +209,7 @@ poi user se l'attach viene rifiutato).
    https://github.com/DanPir/by-alarm-saig-ha-integration, PR
    https://github.com/hacs/default/pull/10954 approvata e unita da frenck
    il 2026-10-24, quindi presente nella lista default (installabile senza
-   aggiungere il repository come custom). Ultima release: v0.9.14.
+   aggiungere il repository come custom). Ultima release: v0.9.15.
    Processo seguito, utile per le prossime release: bump di versione in
    `manifest.json`, commit + push, tag `vX.Y.Z`, attendere che HACS e
    hassfest siano verdi, poi pubblicare la release su GitHub (stessa
@@ -321,10 +322,14 @@ poi user se l'attach viene rifiutato).
     v0.9.14. Sulla nostra SAIG verificati inserimento Home e disinserimento
     da HA, sensori di porte/finestre e card invariata. Le funzioni Plus non
     sono provate da noi.
-23. [APERTO] PR #15 / issue #14 (Seresam): aggiornamenti in tempo reale anche
-    sulla SAIG originale (opzione spenta di default). Da provare sulla nostra
-    SAIG; Mauxx91 si e' offerto di provarla sulla Plus. Chiesto di togliere
-    la modifica a questo file.
+23. [FATTO] PR #15 / issue #14 (Seresam): aggiornamenti in tempo reale anche
+    sulla SAIG originale (`SS_Area`, `SS_Zone`, `SS_Service_Saig`), opzione
+    spenta di default. Se il gateway rifiuta si riprova con area + zone
+    aperte, poi resta il polling. Unita il 2026-12-19 e rilasciata come
+    v0.9.15. Verificata sulla nostra SAIG (aperture di 2-3 s ricevute,
+    inserimento/disinserimento confermati in circa 1,5 s, nessuna
+    disconnessione in 47 minuti); non verificato se lo stato generale arriva
+    in push sul nostro gateway. Mauxx91 l'ha provata sulla Plus.
 
 ## Sicurezza / cose a cui fare attenzione
 
