@@ -25,3 +25,33 @@ arm_immediate:
             - "ParB"
             - "ParC"
             - "ParD"
+
+arm_with_exclusions:
+  name: Arm with temporary exclusions
+  description: Requests area-wide inhibition of open zones. Requires confirmation from the alarm card.
+  target:
+    entity:
+      integration: byalarm_saig
+      domain: alarm_control_panel
+  fields:
+    mode:
+      name: Insertion mode
+      required: true
+      selector:
+        select:
+          options:
+            - "Tot"
+            - "ParA"
+            - "ParB"
+            - "ParC"
+            - "ParD"
+    immediate:
+      name: Immediate activation
+      required: true
+      selector:
+        boolean:
+    confirmation:
+      name: Zone preview fingerprint
+      required: true
+      selector:
+        text:

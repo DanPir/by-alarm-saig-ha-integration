@@ -4,6 +4,31 @@ Custom integration to control a **Vimar By-Alarm** intrusion system (**SAIG**
 model gateway) directly from Home Assistant, without needing the VIEW
 app. This is not an official Vimar integration.
 
+## Two improvements over VIEW for Android on By-alarm Plus
+
+We observed both differences on one SAIG2 installation. Behavior may vary
+with the VIEW version, panel firmware and installation settings.
+
+- **Exit countdown.** VIEW for Android showed no countdown during the exit
+  delay. The custom card shows an [estimated countdown](#estimated-exit-countdown-on-by-alarm-plus)
+  based on the configured exit delay and follows the panel's actual state.
+  In our tests, closing a door configured to end the exit delay armed the
+  system before the configured timeout expired. With live push, the card
+  stopped counting as soon as the panel reported the end of the exit phase.
+  This works even with the **Immediate** switch off.
+- **Warnings tailored to the selected partial.** VIEW for Android listed
+  an active PIR even though PAR A did not monitor it. Once Home Assistant
+  learned which zones PAR A monitors, the extended dialog skipped that
+  warning. We repeatedly armed PAR A with the PIR active without requesting
+  an exclusion. An open window monitored by PAR A still appears in the
+  prompt. The compact card keeps all open zones visible.
+
+**After changing the panel configuration**, arm each partial you use at
+least once with no exclusions. Let any exit delay finish and wait for a
+complete refresh before disarming. Check that the partial appears in
+`zone_aperte_per_parziale` (an empty list is valid). Changes to membership
+alone may leave the old profile in use until that partial is armed again.
+
 ## What you need before starting
 
 To configure the integration you'll need the following data from your
@@ -498,10 +523,62 @@ verify push registration. For delivery, compare `live_push.applied` and
 registration alone does not establish that every field sends updates.
 Reloading the integration resets these counters.
 
+## Observed zones per arming mode
+
+SAIG2 stores observed zone IDs locally per area and insertion mode. Each
+complete armed snapshot after the exit phase with no exclusions replaces
+that mode's previous membership. Temporary exclusions, intermediate push
+events and exit delays preserve the last clean profile. A different zone
+layout invalidates it. Live push requests a fresh snapshot after arming or exit completion.
+Polling alone can miss short arm/disarm cycles. A change to partial membership
+may remain invisible until the next successful activation.
+
+The compact card and extended dialog check open zones for the selected
+partial, including during immediate activation. With no learned profile,
+they check all open zones. If none are open, arming skips the prompt.
+
+Once open, the dialog follows Home Assistant updates without sending any
+commands. **Arm normally** becomes available when the last relevant zone
+closes. If a relevant zone opens again, only **Arm with exclusions** can
+be enabled, subject to permission. Both buttons stay visible alongside
+**Cancel**. A PIR outside the learned partial does not affect the choice.
+
+The panel attribute `zone_aperte_per_parziale` lists
+open candidates by learned partial. General badges still show every open
+zone. Standard HA arming actions outside the card remain unchanged.
+
+## Temporary exclusions when arming (SAIG2, experimental)
+
+The compact card and extended dialog show the selected mode name and
+enable **Arm with exclusions** for Full or a partial when
+a relevant zone is open and the panel advertises
+`inhibitZonesAllowed` for that mode. On our test system, enabling **Exclude
+zones** (*Escludi zone*) for the integration user and reloading the integration
+changed this permission from false to true for Full and PAR A. Immediate
+activation is independent and requires its own permission.
+
+**The same limitation applies in VIEW for Android.** The gateway accepts
+one area-wide flag, not a list of individually approved sensors. The prompt
+shows relevant activity based on the last known profile. The panel may
+also exclude other open zones, including a PIR outside the selected partial
+or a zone that opens after the last check. In a VIEW test, the panel
+excluded such a PIR even though PAR A armed successfully without that
+exclusion in Home Assistant.
+
+Home Assistant rechecks the preview, permissions and panel state against
+a fresh snapshot before sending the exclusion request. New relevant openings or changes
+to permissions or zone configuration invalidate the request. This narrows the timing window but cannot eliminate
+it. **After arming, check the purple Excluded zones badge and the zone
+names in the extended dialog.** They reflect exclusions reported by the
+panel, which may arrive after the arming response. If the badge is hidden
+or updates are delayed, verify the state on the keypad. Temporary exclusions
+cleared on disarm in both VIEW tests. No forced arming or automatic retry
+is sent.
+
 ## By-alarm Plus arming refused (error 23)
 
 For full and partial arming, Home Assistant can show a message such as
-"The panel rejected arming (error 23). Zones active during the attempt: Study PIR."
+"The panel rejected arming (error 23). Zones active during the attempt: PIR."
 
 In a SAIG2 test the gateway returned error 23 with an empty result list.
 The code indicates a system block and does not identify its cause. The
@@ -513,22 +590,31 @@ again when it is rejected. This includes a PIR that cleared before the reply
 or became active while the request was pending. Only named, non-excluded
 zones assigned to the requested area are shown, once per name. Without
 usable area membership or activity, the message stays generic. Polling alone
-can miss short events, as can activity entirely between the two observations.
+can miss short events. With live push, the integration also retains activity
+that starts and ends while the command is in flight.
 
-If neither observation shows activity and live zone push is available,
+If neither observation shows relevant activity and live zone push is available,
 the panel clears its pending state immediately and waits up to one second
 for the first relevant opening before displaying the error. A field test
 showed a push arriving 352 ms after the rejection. Late activity is labelled
 separately because it may have started after the attempt.
 
-This adds no extra gateway requests, retries or changes to arming behavior.
-WebSocket diagnostics do not retain command replies or zone names.
+If no relevant opening arrives, the integration requests a fresh snapshot,
+including when live push is unavailable. It never retries a refused command
+automatically. Review the current zones before making another attempt.
+
+Diagnostics include the last ten SAIG2 arming attempts in memory. They
+distinguish total open counts from relevant counts before sending and at
+reply time. They record modes, timing and outcomes without zone names, identifiers
+or raw replies. A gateway acknowledgement alone does not confirm arming.
 
 ## Known limitations
 
 - On By-alarm Plus, Full Arm, Partial A and Disarm have been tested on
-  hardware. Partials B-D have only been tested offline. Immediate activation,
-  forced arming and zone exclusion are not supported yet.
+  hardware, including immediate activation for Full and Partial A.
+  Partials B-D have only been tested offline. Temporary exclusion requests
+  from Home Assistant await hardware verification. Forced arming and
+  manual inclusion or exclusion of individual zones are not supported.
 - The device password saved by VIEW Pro was stable in testing, but the
   gateway could theoretically regenerate it: if that happens, it would need
   to be updated in the integration's configuration
@@ -554,6 +640,13 @@ The report preserves frame order, known protocol names, error codes,
 command availability and value shapes. It omits credentials, identifiers,
 names, timestamps and raw values. The sequence can still reveal actions
 and capabilities. Never share raw captures or the proxy CA private key.
+
+For exclusion research, optionally add `--zone-events` to correlate opening,
+arming and exclusion states with inclusion requests using labels local to
+one export. Add `--insert-flags` to include known modes and insertion flags.
+These options reveal activity patterns. Review the report before sharing.
+The SAIG2 zone attribute `comando_inclusione_abilitato` reports the explicit
+discovery flag when known. It does not establish permission to change a zone.
 
 ### Credential storage
 

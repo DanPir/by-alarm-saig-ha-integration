@@ -294,7 +294,11 @@ class LegacyEntryTests(unittest.IsolatedAsyncioTestCase):
         hass = object()
         self.assertTrue(await init.async_setup(hass, {}))
         register = init.service.async_register_platform_entity_service
-        self.assertEqual(register.call_count, 2)
+        self.assertEqual(register.call_count, 3)
+        register.assert_any_call(
+            hass, const.DOMAIN, "arm_with_exclusions", entity_domain="alarm_control_panel",
+            schema={"mode": ("Tot", "ParA", "ParB", "ParC", "ParD"), "immediate": bool,
+                    "confirmation": str}, func="async_arm_with_exclusions")
         register.assert_any_call(
             hass, const.DOMAIN, "reset_alarm_memory", entity_domain="alarm_control_panel",
             schema={}, func="async_reset_alarm_memory")

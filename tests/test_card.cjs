@@ -378,6 +378,14 @@ test("immediate toggle sends only on click and resets on success or rejection", 
         ["byalarm_saig", "arm_immediate", { entity_id: "panel", mode }]);
     }
     assert.equal(nodes["[role=alert]"].textContent, "blocked");
+    const compact = context.bindImmediate({ appendChild() {} }, () => hass, "panel", () => {},
+      true, {}, async state => state === "armed_night" && ({ mode: "ParB", confirmation: "reviewed" }));
+    compact.update();
+    nodes.input.checked = true;
+    nodes.input.onchange();
+    await buttons[1].onclick();
+    assert.deepEqual(JSON.parse(JSON.stringify(calls.at(-1))), ["byalarm_saig", "arm_with_exclusions",
+      { entity_id: "panel", immediate: true, mode: "ParB", confirmation: "reviewed" }]);
   } finally { context.document.createElement = create; }
 });
 
@@ -392,6 +400,8 @@ test("tile, immediate actions and toggle share one HA card in both states", asyn
     attachShadow() { return { querySelector: key => nodes[key] }; }
   });
   const tile = element("tile");
+  const captures = {};
+  tile.addEventListener = (name, handler, capture) => { if (capture) captures[name] = handler; };
   tile.setConfig = config => { tile.config = config; };
   context.window.loadCardHelpers = async () => ({ createCardElement: async () => tile });
   context.document.createElement = element;
@@ -403,6 +413,7 @@ test("tile, immediate actions and toggle share one HA card in both states", asyn
     card._hass = { states: { panel: { state: "disarmed", attributes: {
       available_insert_modes: ["Tot"], immediate_insert_modes: ["Tot"] } } } };
     await card._buildCard();
+    assert.ok(captures.click && captures["value-changed"]);
     const [surface] = card.children;
     assert.equal(surface.tag, "ha-card");
     assert.equal(surface.children[0], tile);
@@ -432,4 +443,246 @@ test("tile, immediate actions and toggle share one HA card in both states", asyn
     delete context.ResizeObserver;
     delete context.window.loadCardHelpers;
   }
+});
+
+test("partial confirmation skips unrelated activity and respects remapped modes", async () => {
+  const panel = { state: "disarmed", attributes: {
+    partial_mode_mapping: { ParA: "armed_home", ParB: "armed_night" },
+    zone_aperte: ["PIR"], zone_aperte_per_parziale: { ParB: [] },
+  }};
+  const prompts = [];
+  const review = state => context.confirmPartialAttempt(() => panel, state, read => {
+    prompts.push([...read().names]);
+    return false;
+  });
+  assert.equal(await review("armed_night"), true);
+  assert.equal(prompts.length, 0);
+  panel.attributes.zone_aperte.push("Window");
+  panel.attributes.zone_aperte_per_parziale.ParB = ["Window"];
+  assert.equal(await review("armed_night"), false);
+  assert.equal(await review("armed_home"), false);
+  assert.equal(await review("disarmed"), true);
+  assert.equal(await review("armed_away"), true);
+  assert.deepEqual(prompts, [["Window"], ["PIR", "Window"]]);
+});
+
+test("confirmation rejects a stale click, changed mapping or lost permission", async () => {
+  const panel = { state: "disarmed", attributes: {
+    partial_mode_mapping: { ParA: "armed_night" }, zone_aperte: ["Window"],
+    exclusion_confirmations: { ParA: "first", Tot: "total" } } };
+  const review = (state, ask) => context.confirmPartialAttempt(() => panel, state, ask);
+  assert.equal(await review("armed_night", read => {
+    const before = read();
+    panel.attributes.zone_aperte.push("Door");
+    return before;
+  }), false);
+  assert.equal(await review("armed_away", read => read()).then(d => d.mode), "Tot");
+  assert.equal(await review("armed_night", read => {
+    const before = read();
+    delete panel.attributes.exclusion_confirmations.ParA;
+    return before;
+  }), false);
+  assert.equal(await review("armed_night", read => read()), false);
+  assert.equal(await review("armed_night", read => {
+    panel.attributes.partial_mode_mapping.ParA = "armed_home";
+    return read();
+  }), false);
+});
+
+function livePromptFixture(t) {
+  const { card, attributes } = fixture();
+  card.isConnected = true;
+  card.appendChild = () => {};
+  card._innerCard = null;
+  card._hass.states.panel.state = "disarmed";
+  Object.assign(attributes, {
+    partial_mode_mapping: { ParA: "armed_night" }, zone_aperte: ["PIR", "Door"],
+    zone_aperte_per_parziale: { ParA: ["Door"] }, exclusion_confirmations: { ParA: "first" }
+  });
+  const buttons = [{}, {}, {}], headings = [{}, {}];
+  const list = { replaceChildren(...rows) { this.names = rows.map(row => row.textContent); } };
+  const dialog = {
+    querySelector: key => key === "ul" ? list : {},
+    querySelectorAll: key => key === "button" ? buttons : headings,
+    showModal() { this.open = true; }, close() { this.open = false; }
+  };
+  const create = context.document.createElement;
+  t.after(() => { context.document.createElement = create; });
+  context.document.createElement = () => ({
+    attachShadow: () => ({ querySelector: () => dialog }), remove() {}
+  });
+  const push = (names, token) => {
+    attributes.zone_aperte_per_parziale.ParA = names;
+    attributes.exclusion_confirmations.ParA = token;
+    card.hass = { ...card._hass };
+  };
+  return { card, attributes, buttons, list, dialog, push };
+}
+
+test("same live dialog switches between both actions and tracks only relevant zones", async t => {
+  const { card, buttons, list, dialog, push } = livePromptFixture(t);
+  const [, normal, exclude] = buttons;
+  const decision = card._reviewCompact("armed_night");
+  assert.deepEqual(list.names, ["Door"]);
+  assert.ok(normal.disabled && !exclude.disabled);
+  push(["Window", "Door"], "both");
+  assert.deepEqual(list.names, ["Door", "Window"]);
+  push(["Window"], "window");
+  assert.deepEqual(list.names, ["Window"]);
+  push([], undefined);
+  assert.ok(dialog.open && !normal.disabled && exclude.disabled);
+  assert.deepEqual(list.names, []);
+  push(["Door"], "latest");
+  assert.ok(dialog.open && normal.disabled && !exclude.disabled);
+  exclude.onclick();
+  const result = await decision;
+  assert.equal(result.confirmation, "latest");
+  assert.equal(result.mode, "ParA");
+});
+
+test("clearing the last zone requires explicit normal arming", async t => {
+  const { card, buttons, dialog, push } = livePromptFixture(t);
+  const decision = card._reviewCompact("armed_night");
+  push([], undefined);
+  buttons[2].onclick();
+  assert.ok(dialog.open);
+  buttons[1].onclick();
+  assert.equal(await decision, true);
+});
+
+test("stale click updates the list without sending and lost permission leaves Cancel", async t => {
+  const { card, attributes, buttons, dialog, list, push } = livePromptFixture(t);
+  const decision = card._reviewCompact("armed_night");
+  attributes.zone_aperte_per_parziale.ParA.push("Window");
+  buttons[2].onclick();
+  assert.ok(dialog.open);
+  assert.deepEqual(list.names, ["Door", "Window"]);
+  push(["Door"], undefined);
+  assert.ok(buttons[1].disabled && buttons[2].disabled);
+  buttons[0].onclick();
+  assert.equal(await decision, false);
+});
+
+test("a panel state change closes the active review", async t => {
+  const { card, dialog, push } = livePromptFixture(t);
+  const decision = card._reviewCompact("armed_night");
+  card._hass.states.panel.state = "arming";
+  push([], undefined);
+  assert.equal(await decision, false);
+  assert.equal(dialog.open, false);
+});
+
+test("extended badge and controls share mode icons and preserve alarm and transition symbols", () => {
+  const expected = {
+    disarmed: "mdi:shield-off-outline", armed_away: "mdi:lock",
+    armed_night: "mdi:weather-night", armed_home: "mdi:home",
+    armed_vacation: "mdi:airplane", armed_custom_bypass: "mdi:shield-half-full",
+  };
+  for (const [mode, icon] of Object.entries(expected)) {
+    assert.equal(context.byAlarmModeIcon(mode), icon);
+    assert.equal(context.byAlarmModeIcon(mode, { [mode]: "mdi:star" }), "mdi:star");
+  }
+  for (const state of ["arming", "disarming", "pending"]) {
+    assert.equal(context.byAlarmModeIcon(state), "mdi:shield-half-full");
+  }
+  assert.equal(context.byAlarmModeIcon("triggered", { triggered: "mdi:star" }), "mdi:shield-alert");
+});
+
+test("arming title follows language and the configured mode label", () => {
+  assert.equal(context.armingTitle("armed_night", false), "Arming Night");
+  assert.equal(context.armingTitle("armed_night", true), "Inserimento Notte");
+  assert.equal(context.armingTitle("armed_home", true, { armed_home: "Perimetro" }), "Inserimento Perimetro");
+});
+
+test("original SAIG keeps native tile services and selection events", async t => {
+  const { card, dialog } = livePromptFixture(t);
+  card._hass.states.panel.attributes = { zone_aperte: ["Door"], supported_features: 6 };
+  assert.equal(card._tileHass(card._hass), card._hass);
+  card._armCompact = () => assert.fail("unexpected arming interception");
+  for (const type of ["click", "value-changed"]) {
+    await card._compactSelection({
+      type, composedPath: () => [{ id: "option-armed_away" }], detail: { value: "armed_away" },
+      stopImmediatePropagation: () => assert.fail("native event stopped"),
+      preventDefault: () => assert.fail("native selection cancelled"),
+    });
+  }
+  assert.ok(!dialog.open);
+});
+
+test("compact option stops native dispatch and reviews only the relevant door", async t => {
+  const { card, attributes, buttons, list, dialog, push } = livePromptFixture(t);
+  attributes.available_insert_modes = ["Dis", "ParA", "Tot"];
+  const calls = [];
+  card._hass.callService = async (...args) => calls.push(args);
+  let stopped = 0;
+  const event = { type: "click", composedPath: () => [{}, { id: "option-armed_night" }],
+    stopImmediatePropagation() { stopped++; }, preventDefault() {} };
+  const pending = card._compactSelection(event);
+  assert.equal(stopped, 1);
+  assert.ok(dialog.open);
+  assert.deepEqual(list.names, ["Door"]);
+  await card._compactSelection({ ...event, type: "value-changed", detail: { value: "armed_night" } });
+  assert.equal(stopped, 2);
+  assert.equal(calls.length, 0);
+  buttons[2].onclick();
+  await pending;
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][1], "arm_with_exclusions");
+  push([], undefined);
+  await card._compactSelection(event);
+  assert.equal(calls[1][1], "alarm_arm_night");
+});
+
+test("compact rejection after a late push needs a fresh explicit decision", async t => {
+  const { card, attributes, buttons, dialog, push } = livePromptFixture(t);
+  attributes.available_insert_modes = ["Dis", "ParA"];
+  push([], undefined);
+  let calls = 0;
+  card._hass.callService = async () => {
+    calls++;
+    push(["Door"], "late");
+    throw new Error("Panel rejected arming (error 23)");
+  };
+  const args = ["alarm_control_panel", "alarm_arm_night", { entity_id: "panel" }];
+  const pending = card._armCompact("panel", "armed_night", args);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(dialog.open);
+  buttons[0].onclick();
+  await pending;
+  assert.equal(calls, 1);
+  push([], undefined);
+  card._hass.callService = async () => { calls++; throw new Error("error 23"); };
+  await assert.rejects(card._armCompact("panel", "armed_night", args), /error 23/);
+  assert.equal(calls, 2);
+});
+
+test("compact native tile reviews only arming for its own entity", async () => {
+  const { card, attributes } = fixture();
+  card.isConnected = true;
+  card._hass.states.panel.state = "disarmed";
+  Object.assign(attributes, { partial_mode_mapping: { ParB: "armed_night" },
+    available_insert_modes: ["Dis", "ParB", "Tot"] });
+  const calls = [];
+  card._hass.callService = async (...args) => calls.push(args);
+  const local = card._tileHass(card._hass);
+  const args = ["alarm_control_panel", "alarm_arm_night", {}, { entity_id: ["panel"] }];
+  card._reviewCompact = async () => false;
+  await local.callService(...args);
+  assert.equal(calls.length, 0);
+  card._reviewCompact = async state => {
+    assert.equal(state, "armed_night");
+    return { mode: "ParB", confirmation: "checked" };
+  };
+  await local.callService(...args);
+  assert.deepEqual(JSON.parse(JSON.stringify(calls[0])), ["byalarm_saig", "arm_with_exclusions",
+    { entity_id: "panel", immediate: false, mode: "ParB", confirmation: "checked" }]);
+  await local.callService("alarm_control_panel", "alarm_disarm", { entity_id: "panel" });
+  await local.callService("alarm_control_panel", "alarm_arm_away", { entity_id: "other" });
+  assert.equal(calls[1][1], "alarm_disarm");
+  assert.equal(calls[2][1], "alarm_arm_away");
+  delete card._reviewCompact;
+  attributes.zone_aperte = ["PIR"];
+  attributes.zone_aperte_per_parziale = { ParB: [] };
+  await local.callService(...args);
+  assert.deepEqual(calls[3], args);
 });

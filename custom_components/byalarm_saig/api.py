@@ -65,7 +65,7 @@ ARM_COMMANDS = {
 }
 DISARM_COMMAND = ("SFE_Cmd_Dis", "Dis")
 # By-alarm Plus (Saig2): un solo comando per area, SFE_Cmd_Insert, con valore JSON
-# {"mode": "Tot"/"Dis"/"ParA".., "special", "forced", "inhibitZones"} (mapping to VIEW unverified)
+# {"mode": "Tot"/"Dis"/"ParA".., "special", "forced", "inhibitZones"} (special = immediate activation, inhibitZones = temporary exclusion, forced unverified)
 # (stesso formato dell'app Vimar VIEW). I modi ammessi per il codice utente stanno in SFE_AvailableInsertMode.
 SAIG2_INSERT_COMMAND = "SFE_Cmd_Insert"
 ZONE_ALARM_MEMORY = "Memory"  # valore di SFE_State_AlarmInfo per una zona con allarme in memoria
@@ -130,6 +130,7 @@ class AreaStatus:
     raw_insert_state: str | None = None
     raw_area_status: str | None = None
     logical_area_id: int | None = None
+    exit_known: bool = False
 
 
 @dataclass
@@ -144,6 +145,9 @@ class ZoneStatus:
     timed: bool
     alarm_info: str
     armed: bool | None = None
+    inclusion_enabled: bool | None = None
+    exclusion_known: bool = False
+    opening_known: bool = False
 
 
 @dataclass
@@ -1019,13 +1023,15 @@ class ByAlarmClient:
                     zone_ids=zone_ids,
                     alarm=sstype == "SS_Area_Saig2" and _saig2_area_alarm(area_states, zone_alarms, insert),
                     insert_modes=insert_modes,
-                    exit_time=sstype == "SS_Area_Saig2" and get_elem(elements, "SFE_State_ExitTimeBuzzer") == "True",
+                    exit_time=sstype == "SS_Area_Saig2" and parse_gateway_bool(get_elem(elements, "SFE_State_ExitTimeBuzzer")) is True,
+                    exit_known=parse_gateway_bool(get_elem(elements, "SFE_State_ExitTimeBuzzer")) is not None,
                     area_states=area_states,
                 ))
 
             elif sstype == "SS_Zone":
                 commands = [e for e in elements or ()
                             if isinstance(e, dict) and e.get("sfetype") == "SFE_Cmd_Inclusion"]
+                enabled = None
                 if not commands:
                     flag = "no_command"
                 elif len(commands) != 1:
@@ -1040,12 +1046,15 @@ class ByAlarmClient:
                     idsf=block.get("idsf"),
                     name=block.get("name", ""),
                     zone_id=int(get_elem(elements, "SFE_State_ZoneId") or 0),
-                    opened=get_elem(elements, "SFE_State_Opened") == "True",
+                    opened=parse_gateway_bool(get_elem(elements, "SFE_State_Opened")) is True,
+                    opening_known=parse_gateway_bool(get_elem(elements, "SFE_State_Opened")) is not None,
                     tamper=get_elem(elements, "SFE_State_Tamper") == "True",
                     mask=get_elem(elements, "SFE_State_Mask") == "True",
-                    excluded=get_elem(elements, "SFE_State_Excluded") == "True",
+                    excluded=parse_gateway_bool(get_elem(elements, "SFE_State_Excluded")) is True,
+                    exclusion_known=parse_gateway_bool(get_elem(elements, "SFE_State_Excluded")) is not None,
                     timed=get_elem(elements, "SFE_State_Timed") == "True",
                     alarm_info=get_elem(elements, "SFE_State_AlarmInfo") or "",
+                    inclusion_enabled=enabled,
                     armed=parse_gateway_bool(get_elem(elements, "SFE_State_Armed")),
                 ))
 
@@ -1097,8 +1106,8 @@ class ByAlarmClient:
         sfetype, value = DISARM_COMMAND
         await self._do_area_action(area_idsf, sfetype, value)
 
-    async def async_insert_saig2(self, area_idsf: int, mode: str, special: bool = False) -> None:
+    async def async_insert_saig2(self, area_idsf: int, mode: str, special: bool = False, *, inhibit: bool = False) -> None:
         """By-alarm Plus: inserisce ("Tot", "ParA".."ParD") o disinserisce ("Dis") un'area."""
-        value = json.dumps({"mode": mode, "special": special, "forced": False, "inhibitZones": False},
+        value = json.dumps({"mode": mode, "special": special, "forced": False, "inhibitZones": inhibit},
                            separators=(",", ":"))
         await self._do_area_action(area_idsf, SAIG2_INSERT_COMMAND, value)

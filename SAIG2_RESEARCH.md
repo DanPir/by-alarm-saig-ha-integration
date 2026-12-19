@@ -25,11 +25,10 @@ exit delay ends. Push notifications reported both transitions of
 SFE_State_ExitTimeBuzzer. Polling confirmed the active and inactive states.
 The sampled data did not include a numeric remaining time.
 
-For a future countdown, treat the duration as installation-specific and
-label any local estimate clearly. The panel can end the delay early.
-Follow the panel's exit phase even when the estimate disagrees. Clear
-estimates on disarm or session loss. If the start was missed, display
-the phase without inventing a remaining time. Keep polling unchanged.
+The optional countdown in #9 uses a configured duration. Closing a door
+configured to terminate the exit delay ended the countdown early when
+the panel reported the transition over live push. The panel remains the
+source of truth even if the local estimate reaches zero first.
 
 ## Immediate activation (2026-12-16)
 
@@ -39,11 +38,23 @@ skipped the configured 120-second exit delay. Live push confirmed four
 state changes with no exit buzzer events. Partial A normally has no exit
 delay on this installation. ParB, ParC and ParD have only offline coverage.
 
-The card requires `specialAllowed` for each mode and leaves `forced` and
-`inhibitZones` false. One VIEW request also set `inhibitZones` for ParA.
-Repeat tests did not reproduce it. A link to PIR activity is unconfirmed.
+Immediate activation requires `specialAllowed` for each mode. It never
+sets `forced`. Only a separate, confirmed exclusion request can enable
+`inhibitZones`. The VIEW tests below used Immediate activation off.
 
 ## M6 - Exclusions and command permissions
+
+Draft [#13](https://github.com/DanPir/by-alarm-saig-ha-integration/pull/13)
+builds on #12. At `dfdbe0a`, the compact card and extended dialog both
+use learned partial membership for confirmation. A missing profile keeps
+all open candidates. A known profile can legitimately match none.
+Only a complete armed snapshot without exclusions updates membership.
+
+Two error 23 cases were observed. One opening arrived after the rejection.
+In another attempt, two zones were open before dispatch and only one
+belonged to the partial. The compact card now intercepts selection before
+native dispatch and can request a new decision after late activity.
+No rejection triggers automatic rearming.
 
 Push and polling both reported SFE_State_Excluded. Temporary exclusions
 cleared on disarm in the observed cycles. Confirm other exclusion types
@@ -51,8 +62,28 @@ before assuming this behavior applies universally.
 
 Treat zone exclusion, forced arming and immediate activation as separate
 features. Discovery of SFE_Cmd_Inclusion alone does not establish write
-permission. The exact VIEW behavior of `forced` and `inhibitZones`
-remains unverified. Never silently retry a rejected command.
+permission. Never silently retry a rejected command.
+
+In the PAR A test with one monitored contact open, VIEW for Android
+advertised `inhibitZonesAllowed` for the personal account. After confirmation,
+VIEW sent one insertion request with `inhibitZones` true and both `forced`
+and `special` false. The panel accepted it and reported the contact excluded.
+Ten zones armed instead of the usual eleven. Disarming cleared the exclusion.
+The capture ended before the contact reported closed.
+
+With only an active PIR outside PAR A, VIEW sent the same flags and the
+panel explicitly excluded that PIR. The same eleven zones armed as in
+the clean PAR A baseline. The PIR returned to idle but remained excluded
+until disarm. The final snapshot of observed states had no open, excluded
+or armed zones. In repeated HA tests, PAR A armed with that PIR active
+without requesting an exclusion. This finding is specific to this setup.
+
+The request contained no list of zones and no separate inclusion command.
+The list displayed before confirmation cannot guarantee which zones the
+panel will exclude if conditions change. After enabling **Exclude zones** on the HA user and reloading,
+`inhibitZonesAllowed` changed from false to true for Tot and ParA.
+`forcedAllowed` stayed true and all 19 inclusion descriptors remained enabled. Do not substitute one permission for the other. The meaning of
+`forced` and the separate manual inclusion command remain unverified.
 
 The read-only `arming_options` diagnostic reports the three advertised
 flags per known mode in `area_modes`. A null flag is missing or unknown.
@@ -65,8 +96,8 @@ Start with a successful refresh while disarmed and permissions unchanged.
 Compare fresh snapshots for the same zone and operating state with
 only the **Exclude zones** permission changed. Separately check whether
 the flag varies with zone state while permissions stay fixed. Keep
-`SFE_State_Excluded` separate from command availability. Until scope and
-semantics are verified, keep exclusions read-only. A future control
+`SFE_State_Excluded` separate from command availability. Keep individual zone commands read-only until their scope and
+semantics are verified. A future control
 should require an explicit true flag for the selected zone and user
 confirmation. Verify the resulting state through push or polling.
 
@@ -110,8 +141,9 @@ who changed the alarm state from timing alone.
 
 ## Follow-up work
 
-- Validate early exit termination and the Home Assistant arming display
-  before adding an optional countdown.
+- Keep #13 in draft during daily testing. Check mode icons, profile
+  persistence across reloads, live changes during confirmation and actual
+  exclusions reported by the panel before and after disarm.
 - Verify device-specific fault reporting on additional hardware.
 - Consider deduplicated notifications and recovery handling in Home
   Assistant automations, keeping installation-specific rules local.

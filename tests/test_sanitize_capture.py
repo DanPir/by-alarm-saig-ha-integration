@@ -47,6 +47,26 @@ class CaptureTests(unittest.TestCase):
         self.assertEqual(actions[0]["value_shape"]["fields"], {"mode": "str"})
         self.assertEqual(actions[1]["value_shape"], {"type": "str", "encoded": "list", "items": ["int"]})
 
+    def test_zone_events_are_opt_in_and_capture_local(self):
+        frames = [
+            {"function": "sfdiscovery", "result": [{"sstype": "SS_Zone", "idsf": 987654,
+             "name": "PRIVATE", "elements": [{"sfetype": "SFE_State_Excluded", "value": "False"}]}]},
+            {"function": "doaction", "type": "request", "args": [
+                {"idsf": 987654, "sfetype": "SFE_Cmd_Inclusion", "value": False}]},
+            {"function": "changestatus", "args": [{"idsf": 987654, "elements": [
+                {"sfetype": "SFE_State_Excluded", "value": "True"},
+                {"sfetype": "SFE_State_Excluded", "value": "PRIVATE"}]},
+                {"idsf": 876543, "sfetype": "SFE_State_Opened", "value": 1}]},
+        ]
+        raw = json.dumps(frames)
+        self.assertNotIn("zone_events", json.dumps(sanitize(raw, insert_flags=True)))
+        report = sanitize(raw, zone_events=True)
+        for secret in ("PRIVATE", "987654", "876543"):
+            self.assertNotIn(secret, json.dumps(report))
+        events = [e for frame in report["frames"] for e in frame["zone_events"]]
+        self.assertEqual([e["zone"] for e in events], ["Z1", "Z1", "Z1", "Z1", "Z2"])
+        self.assertEqual([e.get("flag") for e in events], [False, False, True, None, None])
+
     def test_text_export(self):
         result = sanitize('PRIVATE\n```json\n{"function":"doaction","error":11}\n```')
         self.assertEqual(result["skipped"], 3)

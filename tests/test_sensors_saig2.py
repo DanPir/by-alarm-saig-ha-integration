@@ -131,6 +131,18 @@ def setup(data):
 
 
 class TestSensorsSaig2(unittest.TestCase):
+    def test_zone_inclusion_descriptor_is_independent_of_exclusion(self):
+        for flags, expected in [([], None), ([True], True), (["False"], False),
+                                ([True, True], None), ([1], None), (["unknown"], None)]:
+            blocks = plus()
+            blocks[-1]["elements"].extend({"sfetype": "SFE_Cmd_Inclusion", "enable": flag}
+                                          for flag in flags)
+            attrs = setup(status(blocks))["D_zone_30001_opened"].extra_state_attributes
+            self.assertIs(attrs.get("comando_inclusione_abilitato"), expected)
+            self.assertFalse(attrs["esclusa"])
+            legacy = setup(status([{"sstype": "SS_Service_Saig"}, blocks[-1]]))
+            self.assertNotIn("comando_inclusione_abilitato", legacy["D_zone_30001_opened"].extra_state_attributes)
+
     def test_inserita_preserves_open_state_and_entity_ids(self):
         baseline = setup(status(plus()))
         key = "D_zone_30001_opened"

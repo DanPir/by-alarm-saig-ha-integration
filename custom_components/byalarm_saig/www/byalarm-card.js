@@ -45,6 +45,85 @@ class ByAlarmCard extends HTMLElement {
     return labels;
   }
 
+  _reviewCompact(state, requirePrompt = false) {
+    const id = this._config.entity;
+    return confirmPartialAttempt(
+      () => this.isConnected && this._config.entity === id && this._hass.states[id], state,
+      read => askAboutZones(this, read, state, this._hass.language?.startsWith("it"), this._config.labels),
+      requirePrompt
+    );
+  }
+
+  async _compactSelection(event) {
+    // HA can route actions through the dashboard instead of the tile's hass.
+    // Capture the option before the native feature handles the selection.
+    const state = event.type === "click"
+      ? event.composedPath().find(node => node.id?.startsWith("option-armed_"))?.id.slice(7)
+      : event.detail?.value;
+    const id = this._config.entity;
+    const panel = this._hass?.states[id];
+    if (!state || state === "disarmed" || panel?.state !== "disarmed" ||
+        !panel.attributes.partial_mode_mapping || !byAlarmModes(panel).includes(state)) return;
+    event.stopImmediatePropagation();
+    event.preventDefault();
+    try {
+      await this._armCompact(id, state, ["alarm_control_panel", alarmActions[state][0], { entity_id: id }]);
+    } catch (error) {
+      const message = error.message || (this._hass.language?.startsWith("it") ? "Comando rifiutato" : "Command rejected");
+      this.dispatchEvent(new CustomEvent("hass-notification", {
+        bubbles: true, composed: true, detail: { message }
+      }));
+    }
+  }
+
+  async _armCompact(id, state, args) {
+    if (this._reviewing) return;
+    this._reviewing = true;
+    try {
+      const valid = () => {
+        const latest = this._hass.states[id];
+        return this.isConnected && this._config.entity === id &&
+          latest?.state === "disarmed" && byAlarmModes(latest).includes(state);
+      };
+      const send = decision => decision === true ? this._hass.callService(...args) :
+        this._hass.callService("byalarm_saig", "arm_with_exclusions",
+          { entity_id: id, immediate: false, ...decision });
+      const decision = await this._reviewCompact(state);
+      if (!decision || !valid()) return;
+      try {
+        return await send(decision);
+      } catch (error) {
+        // A zone push can arrive after the tap. Never retry automatically.
+        if (decision !== true || !valid() ||
+            !(/^arm_rejected_(late|active)_zones$/.test(error.translation_key) ||
+              /\berrore? 23\b/i.test(error.message))) throw error;
+        const choice = await this._reviewCompact(state, true);
+        if (choice == null) throw error;
+        if (choice && valid()) return await send(choice);
+      }
+    } finally {
+      this._reviewing = false;
+    }
+  }
+
+  _tileHass(hass) {
+    // Scope the service adapter to this one native tile. All other HA
+    // controls, disarm calls and PIN-protected entities stay native.
+    const id = this._config.entity;
+    if (!hass.states[id]?.attributes.partial_mode_mapping) return hass;
+    return { ...hass, callService: async (...args) => {
+      const [domain, service, data, target] = args;
+      const entity = target?.entity_id ?? data?.entity_id;
+      const state = Object.keys(alarmActions).find(key => key !== "disarmed" && alarmActions[key][0] === service);
+      const panel = this._hass.states[id];
+      if (domain !== "alarm_control_panel" || !state ||
+          (Array.isArray(entity) ? entity.length !== 1 || entity[0] !== id : entity !== id) ||
+          panel?.state !== "disarmed" || !byAlarmModes(panel).includes(state))
+        return hass.callService(...args);
+      return this._armCompact(id, state, args);
+    }};
+  }
+
   async _buildCard() {
     if (this._buildingPromise) return this._buildingPromise;
     this._buildingPromise = (async () => {
@@ -56,7 +135,10 @@ class ByAlarmCard extends HTMLElement {
         features: [{ type: "alarm-modes" }],
       };
       this._innerCard = await helpers.createCardElement(tile);
-      if (this._hass) this._innerCard.hass = this._hass;
+      for (const type of ["click", "value-changed"]) {
+        this._innerCard.addEventListener(type, event => this._compactSelection(event), true);
+      }
+      if (this._hass) this._innerCard.hass = this._tileHass(this._hass);
 
       this.innerHTML = "";
       // One HA surface for the native tile, immediate actions and switch.
@@ -71,7 +153,7 @@ class ByAlarmCard extends HTMLElement {
       this._immediate = bindImmediate(surface, () => this._hass, this._config.entity, active => {
         this._innerCard.setConfig({ ...tile, features: active ? [] : tile.features });
         this._schedulePatch();
-      }, true, this._config.icons);
+      }, true, this._config.icons, state => this._reviewCompact(state));
       this._immediate.update();
       this.style.display = "block";
       this._indicators = document.createElement("div");
@@ -170,6 +252,7 @@ class ByAlarmCard extends HTMLElement {
   }
 
   disconnectedCallback() {
+    zonePrompts.get(this)?.cancel();
     this._immediate?.reset();
     this._sizeObserver?.disconnect();
     clearTimeout(this._clockTimer);
@@ -196,13 +279,14 @@ class ByAlarmCard extends HTMLElement {
     const changed = this._hass?.states[this._config?.entity] !== hass.states[this._config?.entity]
       || this._hass?.language !== hass.language;
     this._hass = hass;
+    zonePrompts.get(this)?.update();
     if (changed) {
       this._immediate?.update();
       this._updateBadges();
       this._updateClock();
     }
     if (this._innerCard) {
-      this._innerCard.hass = hass;
+      this._innerCard.hass = this._tileHass(hass);
     }
     if (this._built) {
       // il componente nativo puo' ri-renderizzare i propri elementi interni
@@ -475,7 +559,131 @@ const alarmActions = {
   armed_custom_bypass: ["alarm_arm_custom_bypass", "mdi:shield-half-full", "Custom bypass", "Bypass personalizzato"],
 };
 
+function byAlarmModeIcon(state, icons) {
+  if (Object.hasOwn(alarmActions, state)) return icons?.[state] ?? alarmActions[state][1];
+  if (state === "triggered") return "mdi:shield-alert";
+  if (["arming", "disarming", "pending"].includes(state)) return "mdi:shield-half-full";
+  return "mdi:shield-check";
+}
+
 const partialKeys = ["ParA", "ParB", "ParC", "ParD"];
+
+function armingTitle(state, it, labels) {
+  const name = labels?.[state] || alarmActions[state][it ? 3 : 2];
+  return it ? `Inserimento ${name}` : `Arming ${name}`;
+}
+
+const zonePrompts = new WeakMap();
+
+function askAboutZones(parent, read, state, it, labels) {
+  if (zonePrompts.has(parent)) return false;
+  const host = document.createElement("div");
+  const shadow = host.attachShadow({ mode: "open" });
+  shadow.innerHTML = `
+    <style>
+      dialog { width:min(440px,94vw); box-sizing:border-box; max-height:88dvh;
+        border:0; border-radius:24px; padding:22px; color:var(--primary-text-color);
+        background:var(--ha-card-background,var(--card-background-color,#fff));
+        font:var(--ha-font-size-m,14px)/1.45 var(--ha-font-family-body,Roboto,sans-serif);
+        overflow-wrap:anywhere; box-shadow:0 12px 48px #0004 }
+      dialog::backdrop { background:#0008 }
+      strong { font-size:19px }
+      ul { padding-inline-start:20px; margin:8px 0 }
+      p { margin:16px 0 0 }
+      footer { display:flex; flex-wrap:wrap; justify-content:flex-end; margin-top:16px; gap:8px }
+      button { min-height:44px; padding:0 12px; border:0; border-radius:12px;
+        font:inherit; font-weight:500; cursor:pointer; background:transparent; color:var(--primary-color) }
+      button:not(:first-child):enabled { background:var(--secondary-background-color) }
+      button:last-child:enabled { color:var(--error-color) }
+      button:disabled { color:var(--disabled-text-color, #888); cursor:default }
+      [hidden] { display:none }
+    </style>
+    <dialog aria-labelledby="zone-question"><strong id="zone-question"></strong>
+      <div aria-live="polite" aria-atomic="true"><p></p><ul></ul><p></p></div>
+      <footer><button autofocus></button><button disabled></button><button disabled></button></footer>
+    </dialog>`;
+  const prompt = shadow.querySelector("dialog");
+  prompt.querySelector("strong").textContent = armingTitle(state, it, labels);
+  const [heading, warning] = prompt.querySelectorAll("p");
+  const list = prompt.querySelector("ul");
+  const [cancel, normal, exclude] = prompt.querySelectorAll("button");
+  cancel.textContent = it ? "Annulla" : "Cancel";
+  normal.textContent = it ? "Procedi normalmente" : "Arm normally";
+  exclude.textContent = it ? "Inserisci con esclusioni" : "Arm with exclusions";
+  parent.appendChild(host);
+  return new Promise(resolve => {
+    let shown;
+    const finish = result => {
+      if (!zonePrompts.delete(parent)) return;
+      if (prompt.open) prompt.close();
+      host.remove();
+      resolve(result);
+    };
+    const update = () => {
+      const current = read();
+      if (!current || !parent.isConnected) {
+        finish(false);
+        return false;
+      }
+      if (shown?.key === current.key) return true;
+      shown = current;
+      const open = current.names.length > 0;
+      heading.textContent = open ? (it ? "Zone aperte" : "Open zones") :
+        (it ? "Nessuna zona aperta per questa modalità" : "No open zones for this mode");
+      list.replaceChildren(...current.names.map(name => {
+        const row = document.createElement("li");
+        row.textContent = name;
+        return row;
+      }));
+      list.hidden = warning.hidden = !open;
+      normal.disabled = open;
+      exclude.disabled = !open || !current.token;
+      warning.textContent = current.token ? (it ?
+        "La centrale può escludere anche altre zone aperte nell'area. Controlla il badge Zone escluse dopo l'inserimento." :
+        "The panel may also exclude other open zones in this area. Check Excluded zones after arming.") :
+        (it ? "Esclusione non disponibile." : "Exclusion unavailable.");
+      return false;
+    };
+    // If a push overtook the UI, show the new choice before accepting a click.
+    const submit = button => {
+      if (update() && !button.disabled) finish(shown);
+    };
+    zonePrompts.set(parent, { update, cancel: () => finish(false) });
+    cancel.onclick = prompt.onclose = () => finish(false);
+    normal.onclick = () => submit(normal);
+    exclude.onclick = () => submit(exclude);
+    update();
+    if (zonePrompts.has(parent)) prompt.showModal();
+  });
+}
+
+async function confirmPartialAttempt(getPanel, state, ask, requirePrompt = false) {
+  const panel = getPanel();
+  if (!panel) return false;
+  const partial = state === "armed_away" ? "Tot" :
+    partialKeys.find(key => panel.attributes.partial_mode_mapping?.[key] === state);
+  if (!partial || panel.state !== "disarmed") return requirePrompt ? null : true;
+  const read = () => {
+    const current = getPanel();
+    if (current?.state !== "disarmed") return null;
+    const a = current.attributes;
+    if (partial !== "Tot" && a.partial_mode_mapping?.[partial] !== state) return null;
+    if (Array.isArray(a.available_insert_modes) && !a.available_insert_modes.includes(partial)) return null;
+    const observed = a.zone_aperte_per_parziale?.[partial];
+    const opened = Array.isArray(observed) ? observed : a.zone_aperte;
+    if (!Array.isArray(opened)) return null;
+    const names = [...opened].sort();
+    const token = names.length ? a.exclusion_confirmations?.[partial] : undefined;
+    return { names, token, key: JSON.stringify([names, token]) };
+  };
+  const initial = read();
+  if (!initial) return false;
+  if (!initial.names.length || (partial === "Tot" && !initial.token)) return requirePrompt ? null : true;
+  const approved = await ask(read);
+  if (!approved || approved.key !== read()?.key) return false;
+  if (!approved.names.length) return true;
+  return approved.token ? { mode: partial, confirmation: approved.token } : false;
+}
 
 function immediateModes(panel) {
   if (panel?.state !== "disarmed") return [];
@@ -488,7 +696,7 @@ function immediateModes(panel) {
 }
 
 // Each surface owns its selection. Never change the native tile's service calls.
-function bindImmediate(parent, getHass, id, onActive, compact = false, icons) {
+function bindImmediate(parent, getHass, id, onActive, compact = false, icons, review) {
   const host = document.createElement("div");
   host.style.flex = "none";
   parent.appendChild(host);
@@ -563,7 +771,7 @@ function bindImmediate(parent, getHass, id, onActive, compact = false, icons) {
       button.type = "button";
       button.disabled = sending;
       const icon = document.createElement("ha-icon");
-      icon.icon = icons?.[state] ?? alarmActions[state][1];
+      icon.icon = byAlarmModeIcon(state, icons);
       icon.ariaHidden = "true";
       const text = document.createElement("span");
       text.textContent = alarmActions[state][it ? 3 : 2] + (it ? " subito" : " now");
@@ -572,11 +780,20 @@ function bindImmediate(parent, getHass, id, onActive, compact = false, icons) {
       button.onclick = async () => {
         if (!active || sending || !host.isConnected || !actions.contains(button) ||
             !immediateModes(panel()).includes(mode)) return;
+        const decision = review ? await review(state) : true;
+        if (!decision) return;
+        if (!active || sending || !host.isConnected || !actions.contains(button) ||
+            !immediateModes(panel()).includes(mode)) return;
         sending = true;
         error.textContent = "";
         update();
         try {
-          await getHass().callService("byalarm_saig", "arm_immediate", { entity_id: id, mode });
+          if (decision === true) {
+            await getHass().callService("byalarm_saig", "arm_immediate", { entity_id: id, mode });
+          } else {
+            await getHass().callService("byalarm_saig", "arm_with_exclusions",
+              { entity_id: id, immediate: true, ...decision });
+          }
         } catch (err) {
           error.textContent = err.message || (it ? "Comando rifiutato" : "Command rejected");
         } finally {
@@ -658,7 +875,7 @@ function bindMemoryReset(box, currentPanel, send, italian = () => false) {
   return update;
 }
 
-function openByAlarmDialog(root, id, openNative) {
+function openByAlarmDialog(root, id, openNative, labels, icons) {
   const host = document.createElement("div");
   const shadow = host.attachShadow({ mode: "open" });
   // Static markup only. All gateway-provided strings go through textContent.
@@ -721,10 +938,14 @@ function openByAlarmDialog(root, id, openNative) {
   const $ = sel => shadow.querySelector(sel);
   const dialog = $("dialog");
   let timer, last, language, sending = false, controlsKey;
+  const review = state => confirmPartialAttempt(
+    () => dialog.open && byAlarmPanel(root.hass, id), state,
+    read => askAboutZones(dialog, read, state, root.hass.language?.startsWith("it"), labels)
+  );
   const immediate = bindImmediate($("#immediate"), () => sending ? null : root.hass, id, active => {
     $("#controls").style.visibility = active ? "hidden" : "";
     $("#controls").inert = active;
-  });
+  }, false, icons, review);
   const reset = $("#reset");
   const updateReset = bindMemoryReset(reset, () => sending ? null : byAlarmPanel(root.hass, id), async () => {
     sending = true;
@@ -744,6 +965,7 @@ function openByAlarmDialog(root, id, openNative) {
     }
   }, () => root.hass.language?.startsWith("it"));
   const cleanup = () => {
+    zonePrompts.get(dialog)?.cancel();
     clearInterval(timer);
     host.remove();
   };
@@ -758,6 +980,7 @@ function openByAlarmDialog(root, id, openNative) {
     if (!panel) { dialog.close(); return; }
     const it = hass.language?.startsWith("it");
     const a = panel.attributes;
+    zonePrompts.get(dialog)?.update();
     immediate.update();
     const modes = byAlarmModes(panel);
     const key = JSON.stringify([modes, panel.state, it, sending]);
@@ -766,11 +989,11 @@ function openByAlarmDialog(root, id, openNative) {
       const controls = $("#controls");
       controls.replaceChildren();
       for (const mode of modes) {
-        const [service, icon, en, italian] = alarmActions[mode];
+        const [service, , en, italian] = alarmActions[mode];
         const button = document.createElement("button");
         button.type = "button";
         button.innerHTML = "<ha-icon></ha-icon><span></span>";
-        button.querySelector("ha-icon").icon = icon;
+        button.querySelector("ha-icon").icon = byAlarmModeIcon(mode, icons);
         button.querySelector("span").textContent = it ? italian : en;
         button.setAttribute("aria-pressed", String(mode === panel.state));
         button.disabled = sending || mode === panel.state || panel.state === "disarming";
@@ -778,12 +1001,22 @@ function openByAlarmDialog(root, id, openNative) {
           const current = byAlarmPanel(root.hass, id);
           if (sending || !current || current.state === mode || current.state === "disarming" ||
               !byAlarmModes(current).includes(mode)) return;
+          const decision = await review(mode);
+          if (!decision) return;
+          const latest = byAlarmPanel(root.hass, id);
+          if (!dialog.open || sending || !latest || !controls.contains(button) || controls.inert ||
+              latest.state === mode || latest.state === "disarming" || !byAlarmModes(latest).includes(mode)) return;
           sending = true;
           $("#error").textContent = "";
           $("#reset-result").textContent = "";
           render();
           try {
-            await root.hass.callService("alarm_control_panel", service, { entity_id: id });
+            if (decision === true) {
+              await root.hass.callService("alarm_control_panel", service, { entity_id: id });
+            } else {
+              await root.hass.callService("byalarm_saig", "arm_with_exclusions",
+                { entity_id: id, immediate: false, ...decision });
+            }
           } catch (error) {
             $("#error").textContent = error.message || (it ? "Comando rifiutato" : "Command rejected");
           } finally {
@@ -816,12 +1049,9 @@ function openByAlarmDialog(root, id, openNative) {
     $("#close").ariaLabel = it ? "Chiudi" : "Close";
     $("#native").textContent = it ? "Apri pannello nativo" : "Open native panel";
     $("#status").textContent = hass.formatEntityState?.(panel) || panel.state;
-    const alarm = panel.state === "triggered";
-    const busy = ["arming", "disarming", "pending"].includes(panel.state);
     $("#ring").style.setProperty("--track", tone === "split"
       ? `linear-gradient(to right, ${alarmTones.opened} 50%, ${alarmTones.excluded} 50%)` : tone);
-    shield.icon = alarm ? "mdi:shield-alert" : panel.state === "disarmed" ?
-      "mdi:shield-off-outline" : busy ? "mdi:shield-half-full" : "mdi:shield-check";
+    shield.icon = byAlarmModeIcon(panel.state, icons);
     paintByAlarmShield(shield, tone);
     const summary = $("#summary");
     summary.replaceChildren();
@@ -902,7 +1132,8 @@ function handleByAlarmDialog(event) {
   };
   try {
     const previous = byAlarmDialog;
-    byAlarmDialog = openByAlarmDialog(root, id, openNative);
+    const card = event.composedPath().find(node => node instanceof ByAlarmCard && node._config?.entity === id);
+    byAlarmDialog = openByAlarmDialog(root, id, openNative, card?._config.labels, card?._config.icons);
     previous?.close();
     event.stopImmediatePropagation();
     event.preventDefault();
