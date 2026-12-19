@@ -208,7 +208,7 @@ poi user se l'attach viene rifiutato).
    https://github.com/DanPir/by-alarm-saig-ha-integration, PR
    https://github.com/hacs/default/pull/10954 approvata e unita da frenck
    il 2026-10-24, quindi presente nella lista default (installabile senza
-   aggiungere il repository come custom). Ultima release: v0.9.13.
+   aggiungere il repository come custom). Ultima release: v0.9.14.
    Processo seguito, utile per le prossime release: bump di versione in
    `manifest.json`, commit + push, tag `vX.Y.Z`, attendere che HACS e
    hassfest siano verdi, poi pubblicare la release su GitHub (stessa
@@ -315,9 +315,16 @@ poi user se l'attach viene rifiutato).
     un secondo `ha-card` per tutti: sulla nostra SAIG e' visivamente uguale
     (2px piu' alta), tooltip invariati, disinserimento e inserimento Home da
     HA verificati. L'inserimento immediato non e' provato da noi.
-22. [APERTO] PR #13 (esclusioni temporanee): in bozza di Mauxx91, da rivedere
-    dopo il rebase su master. Chiesto: test che le nuove azioni siano
-    rifiutate sulla SAIG originale e niente modifiche a questo file (fatto).
+22. [FATTO] PR #13 (Mauxx91, Plus): esclusioni temporanee
+    (`byalarm_saig.arm_with_exclusions`) e avvisi sulle zone aperte per
+    parziale (`zone_profiles.py`). Unita il 2026-12-19 e rilasciata come
+    v0.9.14. Sulla nostra SAIG verificati inserimento Home e disinserimento
+    da HA, sensori di porte/finestre e card invariata. Le funzioni Plus non
+    sono provate da noi.
+23. [APERTO] PR #15 / issue #14 (Seresam): aggiornamenti in tempo reale anche
+    sulla SAIG originale (opzione spenta di default). Da provare sulla nostra
+    SAIG; Mauxx91 si e' offerto di provarla sulla Plus. Chiesto di togliere
+    la modifica a questo file.
 
 ## Sicurezza / cose a cui fare attenzione
 
