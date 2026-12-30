@@ -556,8 +556,9 @@ class TestPanels(unittest.TestCase):
         self.assertEqual(len(ents), 1)
         self.assertIsNone(ents[0]._attr_name)
         self.assertEqual(ents[0].alarm_state, S.ARMED_HOME)
-        for key in ("raw_insert_state", "available_insert_modes", "raw_area_status", "partial_mode_mapping"):
+        for key in ("available_insert_modes", "raw_area_status", "partial_mode_mapping"):
             self.assertNotIn(key, ents[0].extra_state_attributes)
+        self.assertEqual(ents[0].extra_state_attributes["raw_insert_state"], "Int")
 
     def test_saig_comandi_come_originale(self):
         blocks = [{"sstype": "SS_Area", "idsf": 5, "name": "Casa", "elements": [{"sfetype": "SFE_State_Insert", "value": "Dis"}]},
@@ -570,6 +571,32 @@ class TestPanels(unittest.TestCase):
         self.assertEqual(coord.calls, [("arm", "Tot", 5), ("disarm", 5)])
         asyncio.run(ents[0].async_alarm_arm_night())
         self.assertEqual(coord.calls[-1], ("arm", "Par", 5))
+
+
+class TestStatoInserimentoSaig(unittest.TestCase):
+    """SAIG originale: il totale arriva come "On", e un valore nuovo non deve dare unknown."""
+
+    def panel(self, insert):
+        blocks = [{"sstype": "SS_Area", "idsf": 5, "name": "Casa",
+                   "elements": [{"sfetype": "SFE_State_Insert", "value": insert}]},
+                  {"sstype": "SS_Service_Saig", "elements": [
+                      {"sfetype": "SFE_State_AreaArmed", "value": "False"}]}]  # resta False anche inserito
+        _, ents = setup(status(blocks), 5)
+        return ents[0]
+
+    def test_totale_riportato_come_on(self):
+        panel = self.panel("On")
+        self.assertEqual(panel.alarm_state, S.ARMED_AWAY)
+        self.assertEqual(panel.coordinator.data.areas[0].insert, "Tot")
+        self.assertEqual(panel.extra_state_attributes["raw_insert_state"], "On")
+
+    def test_valore_sconosciuto_vale_come_inserito(self):
+        panel = self.panel("Xyz")
+        with self.assertLogs(acp._LOGGER, "WARNING") as logs:
+            self.assertEqual(panel.alarm_state, S.ARMED_AWAY)
+            self.assertEqual(panel.alarm_state, S.ARMED_AWAY)
+        self.assertEqual(len(logs.records), 1)
+        self.assertIn("Xyz", logs.output[0])
 
 
 class TestComandoSaig2(unittest.TestCase):

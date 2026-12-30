@@ -11,14 +11,15 @@ from .api import (
     ZONE_FLAGS,
     ZONE_ALARM_MEMORY,
     SystemStatus,
+    normalize_insert,
     _parse_area_states,
     _saig2_area_alarm,
     parse_gateway_bool,
 )
 
 Changes = dict[tuple[int, str], str | bool | list[int]]
-# "Int"/"Par": SAIG originale; "ParA".."ParD": By-alarm Plus
-INSERT_STATES = ("Tot", "Dis", "Int", "Par", "ParA", "ParB", "ParC", "ParD")
+# "On"/"Int"/"Par": SAIG originale; "ParA".."ParD": By-alarm Plus
+INSERT_STATES = ("Tot", "On", "Dis", "Int", "Par", "ParA", "ParB", "ParC", "ParD")
 
 
 def parse_changes(message: dict, targets: dict[int, list[str]]) -> Changes:
@@ -108,7 +109,8 @@ def merge_changes(status: SystemStatus, changes: Changes) -> SystemStatus:
         alarms = changes.get((area.idsf, "SFE_State_ZoneAlarm"))
         updated = replace(area, zone_alarms=alarms) if isinstance(alarms, list) else area
         if isinstance(insert, str):
-            updated = replace(updated, insert=insert, raw_insert_state=insert, armed=insert != "Dis")
+            updated = replace(updated, insert=normalize_insert(insert), raw_insert_state=insert,
+                              armed=insert != "Dis")
         if isinstance(exit_time, bool):
             updated = replace(updated, exit_time=exit_time)
         if isinstance(raw, str):

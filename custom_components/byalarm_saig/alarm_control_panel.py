@@ -81,6 +81,7 @@ class ByAlarmPanel(CoordinatorEntity[ByAlarmCoordinator], AlarmControlPanelEntit
         self._area_idsf = area_idsf
         self._multi = multi
         self._resetting = False
+        self._unknown_inserts: set[str] = set()
         self._exit_seconds = entry.options.get(CONF_EXIT_SECONDS, 0)
         self._exit_end: float | None = None
         self._arm_requested: float | None = None
@@ -153,7 +154,16 @@ class ByAlarmPanel(CoordinatorEntity[ByAlarmCoordinator], AlarmControlPanelEntit
             return AlarmControlPanelState.ARMING
         if status.saig2 and area.insert in self._partials:
             return AlarmControlPanelState(self._partials[area.insert])
-        return _STATE_MAP.get(area.insert)
+        state = _STATE_MAP.get(area.insert)
+        if state is not None:
+            return state
+        # valore mai visto: sulla SAIG originale tutto cio' che non e' "Dis" vale come inserito
+        # (SFE_State_AreaArmed non aiuta: resta "False" anche con il totale inserito)
+        if area.insert not in self._unknown_inserts:
+            self._unknown_inserts.add(area.insert)
+            _LOGGER.warning("Stato di inserimento By-alarm sconosciuto: %r (area %s)",
+                            area.raw_insert_state, self._area_idsf)
+        return None if status.saig2 else AlarmControlPanelState.ARMED_AWAY
 
     def _update_exit_estimate(self) -> None:
         if not self._exit_seconds:
@@ -249,6 +259,8 @@ class ByAlarmPanel(CoordinatorEntity[ByAlarmCoordinator], AlarmControlPanelEntit
                 attrs["zone_aperte_per_parziale"] = profiles.partial_warnings(area, zones)
             attrs["exclusion_confirmations"] = self._exclusion_confirmations()
             attrs["raw_area_status"] = area.raw_area_status
+        else:  # SAIG originale: valore grezzo per diagnosticare lo stato di inserimento
+            attrs["raw_insert_state"] = area.raw_insert_state
         attrs["zone_aperte"] = [z.name for z in zones if z.opened]
         attrs["zone_tamper"] = [z.name for z in zones if z.tamper]
         attrs["zone_escluse"] = [z.name for z in zones if z.excluded]

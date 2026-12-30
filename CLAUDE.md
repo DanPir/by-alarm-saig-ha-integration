@@ -243,7 +243,7 @@ poi user se l'attach viene rifiutato).
     reload) e di non filtrare le zone per area con una sola area. Nota di
     processo: le run di un fork richiedono "Approve workflows to run" ad
     ogni push; controllare prima che non tocchi `.github/`. L'issue #2 e'
-    ancora aperta (da chiudere/ringraziare).
+    chiusa (ringraziamento pubblicato il 2026-10-28).
 13. [FATTO in parte] v0.9.7 installata su HA (2026.11.0) e verificata
     il 2026-11-04 sulla SAIG: un solo pannello, stesso entity_id e
     unique_id (`<duid>_area_21001`), 27 binary_sensor come prima,
@@ -330,6 +330,14 @@ poi user se l'attach viene rifiutato).
     inserimento/disinserimento confermati in circa 1,5 s, nessuna
     disconnessione in 47 minuti); non verificato se lo stato generale arriva
     in push sul nostro gateway. Mauxx91 l'ha provata sulla Plus.
+24. [FATTO, da rilasciare come v0.9.16] Sulla SAIG originale il totale lasciava il
+    pannello `unknown`: `SFE_State_Insert` riporta `"On"` (come il comando), non
+    `"Tot"`. Normalizzato in `api.py`/`push.py` (`normalize_insert`); un valore
+    sconosciuto sulla SAIG vale `armed_away` con un warning (sulla Plus resta
+    `unknown`), e `raw_insert_state` e' ora un attributo anche sulla SAIG.
+    `SFE_State_AreaArmed` resta "False" anche con il totale inserito: non usarlo
+    per dedurre l'inserimento. Verificato il 2026-12-30 da tastiera e da HA
+    (Alarmo allineato). NON verificato il valore riportato dal Parziale (`Par`).
 
 ## Sicurezza / cose a cui fare attenzione
 

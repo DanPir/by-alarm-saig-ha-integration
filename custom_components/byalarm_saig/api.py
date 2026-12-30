@@ -64,6 +64,14 @@ ARM_COMMANDS = {
     "Par": ("SFE_Cmd_Par", "Par"),
 }
 DISARM_COMMAND = ("SFE_Cmd_Dis", "Dis")
+# SAIG originale: con il totale inserito (da tastiera o da HA) lo stato riporta "On", come il
+# comando; il resto dell'integrazione usa "Tot".
+INSERT_STATE_ALIASES = {"On": "Tot"}
+
+
+def normalize_insert(value: str) -> str:
+    return INSERT_STATE_ALIASES.get(value, value)
+
 # By-alarm Plus (Saig2): un solo comando per area, SFE_Cmd_Insert, con valore JSON
 # {"mode": "Tot"/"Dis"/"ParA".., "special", "forced", "inhibitZones"} (special = immediate activation, inhibitZones = temporary exclusion, forced unverified)
 # (stesso formato dell'app Vimar VIEW). I modi ammessi per il codice utente stanno in SFE_AvailableInsertMode.
@@ -1011,7 +1019,7 @@ class ByAlarmClient:
                 raw_insert_state = get_elem(elements, "SFE_State_Insert")
                 raw_area_status = get_elem(elements, "SFE_State_AreaStatus")
                 logical_id = get_elem(elements, "SFE_State_AreaId")
-                insert = raw_insert_state or "Dis"
+                insert = normalize_insert(raw_insert_state or "Dis")
                 try:
                     zone_ids = json.loads(get_elem(elements, "SFE_State_Zones") or "[]")
                 except json.JSONDecodeError:

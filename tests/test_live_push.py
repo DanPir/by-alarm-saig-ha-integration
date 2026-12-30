@@ -415,6 +415,13 @@ class OriginalSaigLiveTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(5, self.co._confirm_targets)
         self.assertEqual(self.co.ws_observer.live_counts["confirmations"], 1)
 
+    def test_full_arming_pushed_as_on(self):
+        self.co._confirm_targets[5] = "Tot"
+        self.client.on_event(event(5, Insert="On"))
+        area = self.co.data.areas[0]
+        self.assertEqual((area.insert, area.raw_insert_state, area.armed), ("Tot", "On", True))
+        self.assertNotIn(5, self.co._confirm_targets)
+
     async def test_live_stays_enabled_after_poll(self):
         self.client.async_get_status = AsyncMock(return_value=status(self.blocks(insert="Int")))
         await self.co._async_update_data()

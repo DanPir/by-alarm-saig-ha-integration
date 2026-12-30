@@ -157,7 +157,7 @@ class ByAlarmCoordinator(DataUpdateCoordinator[SystemStatus]):
         for area in updated.areas:
             if (area.idsf, "SFE_State_Insert") in changes:
                 self._insert_versions[area.idsf] = self._insert_versions.get(area.idsf, 0) + 1
-                if self._confirm_targets.get(area.idsf) == changes[area.idsf, "SFE_State_Insert"]:
+                if self._confirm_targets.get(area.idsf) == area.insert:
                     self._confirm_targets.pop(area.idsf, None)
                     counts["confirmations"] += 1
                     confirmed = True
