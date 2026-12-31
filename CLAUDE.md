@@ -209,7 +209,7 @@ poi user se l'attach viene rifiutato).
    https://github.com/DanPir/by-alarm-saig-ha-integration, PR
    https://github.com/hacs/default/pull/10954 approvata e unita da frenck
    il 2026-10-24, quindi presente nella lista default (installabile senza
-   aggiungere il repository come custom). Ultima release: v0.9.15.
+   aggiungere il repository come custom). Ultima release: v0.9.17.
    Processo seguito, utile per le prossime release: bump di versione in
    `manifest.json`, commit + push, tag `vX.Y.Z`, attendere che HACS e
    hassfest siano verdi, poi pubblicare la release su GitHub (stessa
@@ -330,7 +330,7 @@ poi user se l'attach viene rifiutato).
     inserimento/disinserimento confermati in circa 1,5 s, nessuna
     disconnessione in 47 minuti); non verificato se lo stato generale arriva
     in push sul nostro gateway. Mauxx91 l'ha provata sulla Plus.
-24. [FATTO, da rilasciare come v0.9.16] Sulla SAIG originale il totale lasciava il
+24. [FATTO, rilasciato come v0.9.16 il 2026-12-30] Sulla SAIG originale il totale lasciava il
     pannello `unknown`: `SFE_State_Insert` riporta `"On"` (come il comando), non
     `"Tot"`. Normalizzato in `api.py`/`push.py` (`normalize_insert`); un valore
     sconosciuto sulla SAIG vale `armed_away` con un warning (sulla Plus resta
@@ -338,6 +338,11 @@ poi user se l'attach viene rifiutato).
     `SFE_State_AreaArmed` resta "False" anche con il totale inserito: non usarlo
     per dedurre l'inserimento. Verificato il 2026-12-30 da tastiera e da HA
     (Alarmo allineato). NON verificato il valore riportato dal Parziale (`Par`).
+25. [FATTO] PR #16 (Mauxx91, Plus): anomalie impianto e memoria tamper nel
+    pannello (`anomalie_impianto`, `anomalie_in_memoria`), badge e dialog sulla
+    card; reset memoria bloccato con un tamper attivo. Unita e rilasciata come
+    v0.9.17 il 2026-12-31. Sulla nostra SAIG: 28 entita' disponibili, card
+    invariata. Le funzioni Plus non sono provate da noi.
 
 ## Sicurezza / cose a cui fare attenzione
 
