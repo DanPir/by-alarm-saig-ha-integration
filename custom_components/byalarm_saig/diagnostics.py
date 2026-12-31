@@ -14,6 +14,8 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: ConfigE
     report = {"websocket": coordinator.ws_observer.report()}
     status = getattr(coordinator, "data", None)
     if status and status.saig2:
+        active, memory = status.system_anomalies()
+        report["system_anomalies"] = {"active": len(active), "memory": len(memory)}
         report["arming_options"] = {
             "last_update_success": coordinator.last_update_success,
             "recent_attempts": [dict(item) for item in getattr(coordinator, "arming_attempts", ())],

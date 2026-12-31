@@ -16,6 +16,28 @@ const context = {
 vm.runInNewContext(fs.readFileSync(path.join(__dirname,
   "../custom_components/byalarm_saig/www/byalarm-card.js"), "utf8"), context);
 
+test("system tamper memory is independent of area memory", () => {
+  const attributes = { memory_reset_available: true, allarme_in_memoria: false,
+    anomalie_in_memoria: [{ type: "expansion", field: "DeviceTamper", name: "Contatti giorno", value: "Memory" }] };
+  const panel = { state: "disarmed", attributes };
+  assert.equal(context.canResetMemory(panel), false);
+  assert.equal(context.byAlarmSummary(attributes).active, false);
+  assert.match(context.byAlarmAnomalies(attributes, false, true).memory[0], /Reset from keypad/);
+  assert.match(context.byAlarmAnomalies(attributes, true, true).memory[0], /Azzera da tastiera/);
+  attributes.allarme_in_memoria = true;
+  assert.equal(context.canResetMemory(panel), true);
+  attributes.allarme_in_memoria = false;
+  const badge = context.byAlarmBadges(panel, true)[0];
+  assert.equal(badge.names[0], "Manomissione espansione - Contatti giorno (in memoria)");
+  attributes.anomalie_impianto = [{ type: "control_unit", field: "MainsACAbsent" }];
+  const mixed = context.byAlarmBadges(panel, false)[0];
+  assert.equal(mixed.value, 2);
+  assert.equal(mixed.names[0], "Mains failure");
+  assert.notEqual(mixed.color, badge.color);
+  attributes.anomalie_in_memoria = [{ field: "LowBattery" }];
+  assert.equal(context.canResetMemory(panel), false);
+});
+
 test("reset requires current memory, explicit enable and disarmed state", () => {
   const attributes = { memory_reset_available: true, allarme_in_memoria: true };
   const panel = { state: "disarmed", attributes };

@@ -236,6 +236,7 @@ class ByAlarmPanel(CoordinatorEntity[ByAlarmCoordinator], AlarmControlPanelEntit
             in_memoria = [z.name for z in zones if z.alarm_info == ZONE_ALARM_MEMORY]
             attrs["allarme_in_memoria"] = bool(in_memoria) or AREA_STATE_MEMORY in area.area_states
             attrs["zone_in_memoria"] = in_memoria
+            attrs["anomalie_impianto"], attrs["anomalie_in_memoria"] = status.system_anomalies()
             attrs["stato_area"] = area.area_states  # "Burglar" (intrusione), "Technical" (tecnico), "Memory"
             attrs["tempo_di_uscita"] = area.exit_time
             if self._entry.options.get(CONF_EXTENDED_DIALOG) is True:
@@ -489,6 +490,7 @@ class ByAlarmPanel(CoordinatorEntity[ByAlarmCoordinator], AlarmControlPanelEntit
                         and data.memory_reset_target == target[0]
                         and data.areas[0].logical_area_id == target[1]
                         and not data.area_alarm_memory and not data.area_alarm
+                        and not data.has_active_tamper()
                         and not any(z.alarm_info == "Alarm" for z in data.zones)
                         and zones <= {z.idsf for z in data.zones if z.alarm_info == "Idle"}):
                     return

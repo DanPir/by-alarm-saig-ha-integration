@@ -448,13 +448,21 @@ or dashboard YAML is required. Reload the dashboard after updating the card.
 The dialog shows the estimated exit countdown when available, area-specific alarm
 controls, alarm memory, open zones and excluded zones. The lists are read-only.
 
+On SAIG2, the panel exposes active system anomalies in `anomalie_impianto`
+and latched events in `anomalie_in_memoria`. These lists apply to the entire
+system and are independent of area and zone memory. The extended dialog
+separates them and the compact card shows a combined count with zone badges enabled.
+
 **Reset alarm memory (SAIG2)**. A native **Reset alarm memory** button appears
 under **Device → Controls** for a single visible area, even with the extended
 dialog disabled. It is unavailable when there is no memory to clear or the
 gateway blocks the operation. Both the native button and the dialog call
 `byalarm_saig.reset_alarm_memory` without a confirmation prompt. The gateway
-must report a single visible, disarmed area with memory and enable the command.
-The request uses the logical area ID. The integration checks visible memory
+must report a single visible, disarmed area and enable the global command.
+Only area or zone alarm memory enables reset. Active device tamper blocks it.
+The dialog directs users to the keypad for stored tamper events. These can
+remain visible after a successful area reset.
+The request uses the logical area ID. The integration checks area and zone memory
 afterwards and never retries the write. Tested on a single-area installation.
 The scope on multi-area systems remains unverified.
 
