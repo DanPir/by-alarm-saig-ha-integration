@@ -17,6 +17,12 @@ def snapshot(memory=True, enabled=True):
     ])
 
 
+def expansion(value="Memory"):
+    data = snapshot(False)
+    data.devices.append(api.DeviceStatus(123, "Contatti giorno", "expansion", value))
+    return data
+
+
 class ResetTests(unittest.TestCase):
     def setUp(self):
         self.coord, (self.panel,) = setup(snapshot(), 10, {"extended_dialog": True})
@@ -41,6 +47,57 @@ class ResetTests(unittest.TestCase):
         def refresh():
             self.coord.data = next(pending)
         self.coord.async_refresh.side_effect = refresh
+
+    def test_tamper_only(self):
+        self.coord.data = expansion()
+        attrs = self.panel.extra_state_attributes
+        self.assertFalse(attrs["allarme_in_memoria"])
+        self.assertEqual(attrs["zone_in_memoria"], [])
+        self.assertEqual(attrs["anomalie_impianto"], [])
+        self.assertEqual(attrs["anomalie_in_memoria"], [{
+            "field": "DeviceTamper", "type": "expansion", "name": "Contatti giorno", "value": "Memory",
+        }])
+        self.assertTrue(attrs["memory_reset_available"])
+        self.refreshes(expansion(), expansion("Idle"))
+        asyncio.run(self.panel.async_reset_alarm_memory())
+        self.send.assert_awaited_once_with(42, 7)
+        self.assertEqual(self.panel.extra_state_attributes["anomalie_in_memoria"], [])
+
+    def test_active_tamper_blocks_even_with_area_memory(self):
+        data = snapshot()
+        data.devices.append(api.DeviceStatus(11, "Hall", "keyboard", "Alarm"))
+        self.coord.data = data
+        attrs = self.panel.extra_state_attributes
+        self.assertEqual(attrs["anomalie_impianto"][0]["type"], "keyboard")
+        self.assertEqual(attrs["memory_reset_blocker"], "active_tamper")
+        with self.assertRaises(HomeAssistantError):
+            asyncio.run(self.panel.async_reset_alarm_memory())
+        self.send.assert_not_awaited()
+
+    def test_control_unit_faults_do_not_enable_reset(self):
+        data = self.coord.data = snapshot(False)
+        data.anomalies = {"SFE_State_MainsACAbsent": "Alarm", "SFE_State_LowBattery": "Memory"}
+        attrs = self.panel.extra_state_attributes
+        self.assertEqual(attrs["anomalie_impianto"][0]["field"], "MainsACAbsent")
+        self.assertFalse(attrs["memory_reset_available"])
+        data.anomalies_idsf = 19
+        data.anomalies["SFE_State_DeviceTamper"] = "Memory"
+        self.assertTrue(self.panel.extra_state_attributes["memory_reset_available"])
+
+    def test_changed_tamper_before_write(self):
+        self.coord.data = expansion()
+        self.refreshes(snapshot())
+        with self.assertRaises(HomeAssistantError):
+            asyncio.run(self.panel.async_reset_alarm_memory())
+        self.send.assert_not_awaited()
+
+    @patch("asyncio.sleep", new_callable=AsyncMock)
+    def test_missing_tamper_is_not_idle(self, sleep):
+        self.coord.data = expansion()
+        self.refreshes(expansion(), expansion(), expansion(""), snapshot(False))
+        with self.assertRaises(HomeAssistantError):
+            asyncio.run(self.panel.async_reset_alarm_memory())
+        self.send.assert_awaited_once_with(42, 7)
 
     def test_confirmed(self):
         self.assertTrue(self.panel.extra_state_attributes["memory_reset_available"])

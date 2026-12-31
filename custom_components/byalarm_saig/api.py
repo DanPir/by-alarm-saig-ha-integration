@@ -202,6 +202,30 @@ class SystemStatus:
     })
 
 
+    def system_anomalies(self) -> tuple[list[dict], list[dict]]:
+        """Separate current plant faults from latched events, independent of areas."""
+        active, memory = [], []
+
+        def add(kind, key, name, value):
+            if value and value != "Idle":
+                entries = memory if value == "Memory" else active
+                entries.append({"type": kind, "field": key, "name": name, "value": value})
+
+        for key in ANOMALY_FIELDS:
+            add("control_unit", key.removeprefix("SFE_State_"), "", self.anomalies.get(key))
+        for device in self.devices:
+            add(device.kind, "DeviceTamper", device.name, device.tamper)
+        return active, memory
+
+    def tamper_states(self) -> dict[tuple[str, int | None], str]:
+        """Keep source identity for reset verification, including idle sources."""
+        states = {(d.kind, d.idsf): d.tamper for d in self.devices}
+        key = "SFE_State_DeviceTamper"
+        if key in self.anomalies:
+            states[("control_unit", self.anomalies_idsf)] = self.anomalies[key]
+        return states
+
+
 def _logical_area_id(value: object) -> int | None:
     if type(value) not in (str, int):
         return None

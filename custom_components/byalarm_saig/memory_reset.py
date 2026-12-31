@@ -16,7 +16,12 @@ def reset_blocker(coordinator: ByAlarmCoordinator, area_idsf: int, *, multi=Fals
         return "status"
     if multi or len(status.areas) != 1:
         return "area_count"
-    if not status.area_alarm_memory:
+    tampers = status.tamper_states()
+    if any(value and value not in ("Idle", "Memory") for value in tampers.values()):
+        return "active_tamper"
+    if any(key[1] is None and value == "Memory" for key, value in tampers.items()):
+        return "status"
+    if not status.area_alarm_memory and "Memory" not in tampers.values():
         return "no_memory"
     area = status.areas[0]
     if area.idsf != area_idsf or not has_reset_status(area) or not area.raw_insert_state:

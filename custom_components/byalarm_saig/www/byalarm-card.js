@@ -478,6 +478,43 @@ function byAlarmCountdown(panel, now) {
 
 const alarmTones = { memory: "#d32f2f", opened: "#1565c0", excluded: "#8e44c5" };
 
+const anomalyLabels = {
+  control_unit: ["Control unit tamper", "Manomissione centrale"],
+  keyboard: ["Keypad tamper", "Manomissione tastiera"],
+  expansion: ["Expansion tamper", "Manomissione espansione"],
+  ControlUnitNoLink: ["Control unit offline", "Centrale scollegata"],
+  MainsACAbsent: ["Mains failure", "Assenza rete elettrica"],
+  LowBattery: ["Low battery", "Batteria scarica"],
+  BatteryDisconnected: ["Battery disconnected", "Batteria scollegata"],
+  BatteryShortCircuit: ["Battery short circuit", "Batteria in cortocircuito"],
+  BatteryInefficiency: ["Battery fault", "Batteria inefficiente"],
+  PSTNNoLine: ["No PSTN line", "Linea PSTN assente"],
+  GSMNoLine: ["No GSM signal", "Segnale GSM assente"],
+  GSMJamming: ["GSM jamming", "Disturbo GSM"],
+  SomeDeviceBatteryLow: ["Low device battery", "Batteria periferica scarica"],
+};
+
+function byAlarmAnomalies(attrs, it) {
+  function names(items) {
+    if (!Array.isArray(items)) return [];
+    return items.map(({ type, field, name }) => {
+      const key = field === "DeviceTamper" ? type : field;
+      const label = anomalyLabels[key]?.[it ? 1 : 0] || field;
+      return name ? label + " - " + name : label;
+    });
+  }
+  return { active: names(attrs.anomalie_impianto), memory: names(attrs.anomalie_in_memoria) };
+}
+
+function hasTamperMemory(attrs) {
+  return Array.isArray(attrs.anomalie_in_memoria) &&
+    attrs.anomalie_in_memoria.some(item => item.field === "DeviceTamper");
+}
+
+function hasResetMemory(attrs) {
+  return byAlarmSummary(attrs).active || hasTamperMemory(attrs);
+}
+
 function byAlarmBadges(panel, it) {
   if (!panel || ["unknown", "unavailable"].includes(panel.state)) return [];
   const data = byAlarmSummary(panel.attributes);
@@ -487,6 +524,12 @@ function byAlarmBadges(panel, it) {
     const names = alarm ? data.last : data.memory;
     badges.push({ label: alarm ? (it ? "Allarme" : "Alarm") : (it ? "Memoria allarme" : "Alarm memory"),
       icon: "mdi:alarm-light", value: names.length || "!", names, color: alarmTones.memory });
+  }
+  const { active, memory } = byAlarmAnomalies(panel.attributes, it);
+  if (active.length || memory.length) {
+    const names = [...active, ...memory.map(name => name + (it ? " (in memoria)" : " (in memory)"))];
+    badges.push({ label: it ? "Anomalie impianto" : "System anomalies",
+      icon: "mdi:alert", value: names.length, names, color: active.length ? alarmTones.memory : "#b45309" });
   }
   if (data.opened.length) badges.push({ label: it ? "Zone aperte" : "Open zones",
     icon: "mdi:door-open", value: data.opened.length, names: data.opened, color: alarmTones.opened });
@@ -832,7 +875,7 @@ function byAlarmModes(panel) {
 
 function canResetMemory(panel) {
   return panel?.state === "disarmed" && panel.attributes.memory_reset_available === true &&
-    byAlarmSummary(panel.attributes).active;
+    hasResetMemory(panel.attributes);
 }
 
 const resetReasons = new Map([
@@ -840,6 +883,7 @@ const resetReasons = new Map([
   ["area_count", ["Reset requires exactly one visible area", "Il reset richiede una sola area visibile"]],
   ["no_memory", ["No system memory reported", "Nessuna memoria segnalata dal sistema"]],
   ["not_disarmed", ["Waiting for disarm confirmation", "In attesa della conferma di disinserimento"]],
+  ["active_tamper", ["Device tamper still active", "Manomissione ancora attiva"]],
   ["active_alarm", ["An area or zone is still in alarm", "Un’area o una zona è ancora in allarme"]],
   ["disabled", ["The gateway disabled reset", "Il gateway ha disabilitato l’azzeramento"]],
   ["unknown_command", ["Reset command or enable flag unavailable", "Comando o abilitazione non disponibili"]],
@@ -851,7 +895,7 @@ function bindMemoryReset(box, currentPanel, send, italian = () => false) {
   let pending = false;
   function update() {
     const panel = currentPanel();
-    box.hidden = panel?.state !== "disarmed" || !byAlarmSummary(panel.attributes).active;
+    box.hidden = panel?.state !== "disarmed" || !hasResetMemory(panel.attributes);
     start.disabled = pending || !canResetMemory(panel);
     if (!box.hidden && !pending && start.disabled) {
       const reason = resetReasons.get(panel.attributes.memory_reset_blocker) ??
@@ -1032,12 +1076,12 @@ function openByAlarmDialog(root, id, openNative, labels, icons) {
     if ($("#time").textContent !== text) $("#time").textContent = text;
     $("#ring").style.setProperty("--progress", clock ? clock.progress * 100 + "%" : "100%");
     const data = byAlarmSummary(a);
-    if (data.active || panel.state !== "disarmed") $("#reset-result").textContent = "";
+    if (hasResetMemory(a) || panel.state !== "disarmed") $("#reset-result").textContent = "";
     const tone = byAlarmTone(panel.state, data);
     const shield = $("#center ha-icon");
-    if (language !== hass.language || !last) {
-      $("#reset-start").textContent = it ? "Azzera memoria allarme" : "Reset alarm memory";
-    }
+    $("#reset-start").textContent = hasTamperMemory(a)
+      ? (it ? "Azzera tutte le memorie di allarme" : "Reset all alarm memories")
+      : (it ? "Azzera memoria allarme" : "Reset alarm memory");
     updateReset();
     if (panel === last && language === hass.language) {
       paintByAlarmShield(shield, tone);
@@ -1072,6 +1116,16 @@ function openByAlarmDialog(root, id, openNative, labels, icons) {
       data.active ? (it ? "Memoria di area" : "Area memory") : none);
     if (data.active && !data.memory.length && data.last.length) {
       row(it ? "Ultimo allarme" : "Last alarm", data.last, false, "mdi:history", "", none);
+    }
+    const anomalies = byAlarmAnomalies(a, it);
+    if (anomalies.active.length) {
+      row(it ? "Anomalie attive" : "Active anomalies", anomalies.active, true,
+        a.anomalie_impianto.some(item => item.field === "DeviceTamper") ? "mdi:hammer" : "mdi:alert",
+        alarmTones.memory, none);
+    }
+    if (anomalies.memory.length) {
+      row(it ? "Anomalie in memoria" : "Anomalies in memory", anomalies.memory, true,
+        hasTamperMemory(a) ? "mdi:hammer" : "mdi:history", "#b45309", none);
     }
     row(it ? "Zone aperte" : "Open zones", data.opened, !!data.opened.length, "mdi:door-open", alarmTones.opened, none);
     row(it ? "Zone escluse" : "Excluded zones", data.excluded, !!data.excluded.length, "mdi:shield-off-outline", alarmTones.excluded, none);
