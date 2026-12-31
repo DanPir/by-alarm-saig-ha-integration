@@ -494,25 +494,25 @@ const anomalyLabels = {
   SomeDeviceBatteryLow: ["Low device battery", "Batteria periferica scarica"],
 };
 
-function byAlarmAnomalies(attrs, it) {
-  function names(items) {
+function byAlarmAnomalies(attrs, it, keypadHint = false) {
+  function names(items, hint = false) {
     if (!Array.isArray(items)) return [];
     return items.map(({ type, field, name }) => {
       const key = field === "DeviceTamper" ? type : field;
       const label = anomalyLabels[key]?.[it ? 1 : 0] || field;
-      return name ? label + " - " + name : label;
+      const text = name ? label + " - " + name : label;
+      if (hint && field === "DeviceTamper") {
+        return text + (it ? " (Azzera da tastiera)" : " (Reset from keypad)");
+      }
+      return text;
     });
   }
-  return { active: names(attrs.anomalie_impianto), memory: names(attrs.anomalie_in_memoria) };
+  return { active: names(attrs.anomalie_impianto), memory: names(attrs.anomalie_in_memoria, keypadHint) };
 }
 
 function hasTamperMemory(attrs) {
   return Array.isArray(attrs.anomalie_in_memoria) &&
     attrs.anomalie_in_memoria.some(item => item.field === "DeviceTamper");
-}
-
-function hasResetMemory(attrs) {
-  return byAlarmSummary(attrs).active || hasTamperMemory(attrs);
 }
 
 function byAlarmBadges(panel, it) {
@@ -875,7 +875,7 @@ function byAlarmModes(panel) {
 
 function canResetMemory(panel) {
   return panel?.state === "disarmed" && panel.attributes.memory_reset_available === true &&
-    hasResetMemory(panel.attributes);
+    byAlarmSummary(panel.attributes).active;
 }
 
 const resetReasons = new Map([
@@ -895,7 +895,7 @@ function bindMemoryReset(box, currentPanel, send, italian = () => false) {
   let pending = false;
   function update() {
     const panel = currentPanel();
-    box.hidden = panel?.state !== "disarmed" || !hasResetMemory(panel.attributes);
+    box.hidden = panel?.state !== "disarmed" || !byAlarmSummary(panel.attributes).active;
     start.disabled = pending || !canResetMemory(panel);
     if (!box.hidden && !pending && start.disabled) {
       const reason = resetReasons.get(panel.attributes.memory_reset_blocker) ??
@@ -999,7 +999,7 @@ function openByAlarmDialog(root, id, openNative, labels, icons) {
     try {
       await root.hass.callService("byalarm_saig", "reset_alarm_memory", { entity_id: id });
       $("#reset-result").textContent = root.hass.language?.startsWith("it") ?
-        "Memoria visibile azzerata." : "Visible memory cleared.";
+        "Memoria di area e zone azzerata." : "Area and zone memory cleared.";
     } catch (error) {
       $("#error").textContent = error.message || (root.hass.language?.startsWith("it") ?
         "Azzeramento non confermato" : "Reset unconfirmed");
@@ -1076,12 +1076,10 @@ function openByAlarmDialog(root, id, openNative, labels, icons) {
     if ($("#time").textContent !== text) $("#time").textContent = text;
     $("#ring").style.setProperty("--progress", clock ? clock.progress * 100 + "%" : "100%");
     const data = byAlarmSummary(a);
-    if (hasResetMemory(a) || panel.state !== "disarmed") $("#reset-result").textContent = "";
+    if (data.active || panel.state !== "disarmed") $("#reset-result").textContent = "";
     const tone = byAlarmTone(panel.state, data);
     const shield = $("#center ha-icon");
-    $("#reset-start").textContent = hasTamperMemory(a)
-      ? (it ? "Azzera tutte le memorie di allarme" : "Reset all alarm memories")
-      : (it ? "Azzera memoria allarme" : "Reset alarm memory");
+    $("#reset-start").textContent = it ? "Azzera memoria allarme" : "Reset alarm memory";
     updateReset();
     if (panel === last && language === hass.language) {
       paintByAlarmShield(shield, tone);
@@ -1117,7 +1115,7 @@ function openByAlarmDialog(root, id, openNative, labels, icons) {
     if (data.active && !data.memory.length && data.last.length) {
       row(it ? "Ultimo allarme" : "Last alarm", data.last, false, "mdi:history", "", none);
     }
-    const anomalies = byAlarmAnomalies(a, it);
+    const anomalies = byAlarmAnomalies(a, it, true);
     if (anomalies.active.length) {
       row(it ? "Anomalie attive" : "Active anomalies", anomalies.active, true,
         a.anomalie_impianto.some(item => item.field === "DeviceTamper") ? "mdi:hammer" : "mdi:alert",

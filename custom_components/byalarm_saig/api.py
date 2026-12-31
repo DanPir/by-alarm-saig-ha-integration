@@ -217,13 +217,10 @@ class SystemStatus:
             add(device.kind, "DeviceTamper", device.name, device.tamper)
         return active, memory
 
-    def tamper_states(self) -> dict[tuple[str, int | None], str]:
-        """Keep source identity for reset verification, including idle sources."""
-        states = {(d.kind, d.idsf): d.tamper for d in self.devices}
-        key = "SFE_State_DeviceTamper"
-        if key in self.anomalies:
-            states[("control_unit", self.anomalies_idsf)] = self.anomalies[key]
-        return states
+    def has_active_tamper(self) -> bool:
+        """Latched tamper is independent of area and zone memory."""
+        active, _ = self.system_anomalies()
+        return any(item["field"] == "DeviceTamper" for item in active)
 
 
 def _logical_area_id(value: object) -> int | None:

@@ -459,10 +459,10 @@ dialog disabled. It is unavailable when there is no memory to clear or the
 gateway blocks the operation. Both the native button and the dialog call
 `byalarm_saig.reset_alarm_memory` without a confirmation prompt. The gateway
 must report a single visible, disarmed area and enable the global command.
-Area or zone memory and latched device tamper qualify. Active device tamper
-blocks reset. Tamper-only reset is experimental. Each affected device must
-report Idle afterwards for confirmation.
-The request uses the logical area ID. The integration checks visible memory
+Only area or zone alarm memory enables reset. Active device tamper blocks it.
+The dialog directs users to the keypad for stored tamper events. These can
+remain visible after a successful area reset.
+The request uses the logical area ID. The integration checks area and zone memory
 afterwards and never retries the write. Tested on a single-area installation.
 The scope on multi-area systems remains unverified.
 

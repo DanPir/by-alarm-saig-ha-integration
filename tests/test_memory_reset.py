@@ -57,10 +57,12 @@ class ResetTests(unittest.TestCase):
         self.assertEqual(attrs["anomalie_in_memoria"], [{
             "field": "DeviceTamper", "type": "expansion", "name": "Contatti giorno", "value": "Memory",
         }])
-        self.assertTrue(attrs["memory_reset_available"])
-        self.refreshes(expansion(), expansion("Idle"))
-        asyncio.run(self.panel.async_reset_alarm_memory())
-        self.send.assert_awaited_once_with(42, 7)
+        self.assertFalse(attrs["memory_reset_available"])
+        with self.assertRaises(HomeAssistantError):
+            asyncio.run(self.panel.async_reset_alarm_memory())
+        self.coord.async_refresh.assert_not_awaited()
+        self.send.assert_not_awaited()
+        self.coord.data = expansion("Idle")
         self.assertEqual(self.panel.extra_state_attributes["anomalie_in_memoria"], [])
 
     def test_active_tamper_blocks_even_with_area_memory(self):
@@ -82,22 +84,23 @@ class ResetTests(unittest.TestCase):
         self.assertFalse(attrs["memory_reset_available"])
         data.anomalies_idsf = 19
         data.anomalies["SFE_State_DeviceTamper"] = "Memory"
-        self.assertTrue(self.panel.extra_state_attributes["memory_reset_available"])
+        self.assertFalse(self.panel.extra_state_attributes["memory_reset_available"])
 
-    def test_changed_tamper_before_write(self):
-        self.coord.data = expansion()
-        self.refreshes(snapshot())
+    def test_only_tamper_left_before_write(self):
+        self.refreshes(expansion())
         with self.assertRaises(HomeAssistantError):
             asyncio.run(self.panel.async_reset_alarm_memory())
         self.send.assert_not_awaited()
 
-    @patch("asyncio.sleep", new_callable=AsyncMock)
-    def test_missing_tamper_is_not_idle(self, sleep):
-        self.coord.data = expansion()
-        self.refreshes(expansion(), expansion(), expansion(""), snapshot(False))
-        with self.assertRaises(HomeAssistantError):
-            asyncio.run(self.panel.async_reset_alarm_memory())
+    def test_area_reset_can_leave_tamper_memory(self):
+        data = self.coord.data = snapshot()
+        data.devices.extend(expansion().devices)
+        self.refreshes(data, expansion())
+        asyncio.run(self.panel.async_reset_alarm_memory())
         self.send.assert_awaited_once_with(42, 7)
+        attrs = self.panel.extra_state_attributes
+        self.assertFalse(attrs["memory_reset_available"])
+        self.assertEqual(attrs["anomalie_in_memoria"][0]["name"], "Contatti giorno")
 
     def test_confirmed(self):
         self.assertTrue(self.panel.extra_state_attributes["memory_reset_available"])

@@ -244,9 +244,7 @@ class ByAlarmPanel(CoordinatorEntity[ByAlarmCoordinator], AlarmControlPanelEntit
                 attrs["memory_reset_all_enabled"] = status.memory_reset_all_enabled
                 reason = self._reset_blocker()
                 attrs["memory_reset_available"] = reason is None
-                if reason and (attrs["allarme_in_memoria"] or any(
-                    item["field"] == "DeviceTamper" for item in attrs["anomalie_in_memoria"]
-                )):
+                if reason and attrs["allarme_in_memoria"]:
                     attrs["memory_reset_blocker"] = reason
                 if self._exit_seconds:
                     attrs["estimated_exit_duration"] = self._exit_seconds
@@ -465,13 +463,10 @@ class ByAlarmPanel(CoordinatorEntity[ByAlarmCoordinator], AlarmControlPanelEntit
         target = self._reset_target()
         if self._resetting or target is None:
             raise HomeAssistantError(translation_domain=DOMAIN, translation_key="reset_unavailable")
-        tampers = {key for key, value in coord.data.tamper_states().items() if value == "Memory"}
         self._resetting = True
         try:
             await coord.async_refresh()
-            if self._reset_target() != target or tampers != {
-                key for key, value in coord.data.tamper_states().items() if value == "Memory"
-            }:
+            if self._reset_target() != target:
                 raise HomeAssistantError(translation_domain=DOMAIN, translation_key="reset_unavailable")
             zones = {z.idsf for z in coord.data.zones if z.alarm_info == ZONE_ALARM_MEMORY}
             try:
@@ -495,8 +490,7 @@ class ByAlarmPanel(CoordinatorEntity[ByAlarmCoordinator], AlarmControlPanelEntit
                         and data.memory_reset_target == target[0]
                         and data.areas[0].logical_area_id == target[1]
                         and not data.area_alarm_memory and not data.area_alarm
-                        and tampers <= {k for k, v in data.tamper_states().items() if v == "Idle"}
-                        and not any(v and v != "Idle" for v in data.tamper_states().values())
+                        and not data.has_active_tamper()
                         and not any(z.alarm_info == "Alarm" for z in data.zones)
                         and zones <= {z.idsf for z in data.zones if z.alarm_info == "Idle"}):
                     return
