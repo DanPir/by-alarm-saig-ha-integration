@@ -43,6 +43,7 @@ class ByAlarmCoordinator(DataUpdateCoordinator[SystemStatus]):
     profiles: ZoneProfiles | None = None
     _profile_task: asyncio.Task | None = None
     _mixed_snapshot = False
+    _exit_task: asyncio.Task | None = None
 
     async def _refresh_profiles(self):
         # Push may send one notification per zone.
@@ -74,6 +75,10 @@ class ByAlarmCoordinator(DataUpdateCoordinator[SystemStatus]):
         self._published_session: int | None = None
         self._capture: Changes | None = None
         self._capture_session: int | None = None
+        # Areas just armed whose exit time is not known yet: the Plus reports the insert state
+        # and the exit time in two notifications, in this order.
+        self.exit_unknown: set[int] = set()
+        self._no_exit_by_read: set[int] = set()
         observer.live_enabled = client.push_enabled
         if observer.live_enabled:
             client.on_event = self._handle_event
@@ -104,6 +109,10 @@ class ByAlarmCoordinator(DataUpdateCoordinator[SystemStatus]):
         for future in self._zone_waiters:
             if not future.done():
                 future.set_result(set())
+        if self._exit_task and not self._exit_task.done():
+            self._exit_task.cancel()
+            await asyncio.gather(self._exit_task, return_exceptions=True)
+        self.exit_unknown.clear()
         await self.client.disconnect()
 
     async def async_wait_for_zone_open(self, zone_ids: set[int]) -> set[int]:
@@ -146,6 +155,95 @@ class ByAlarmCoordinator(DataUpdateCoordinator[SystemStatus]):
                 or not self.last_update_success or self.data is None):
             counts["deferred"] += 1
             return
+        self._track_exit(changes)
+        self._apply_changes(changes)
+        # Started after the merge: the task runs at once, and must see this arming already counted.
+        if self.exit_unknown and (not self._exit_task or self._exit_task.done()):
+            self._exit_task = self.config_entry.async_create_background_task(
+                self.hass, self._resolve_exit(), name="byalarm_exit_time"
+            )
+
+    def _track_exit(self, changes: Changes) -> None:
+        """An arming says nothing about the exit time: mark it unknown, for the gateway to be asked.
+
+        The answer is the exit time notification, which follows when an exit time runs, or the
+        reply to a read of the areas, whichever comes first.
+        """
+        counts = self.ws_observer.live_counts
+        for area in self.data.areas:
+            insert = changes.get((area.idsf, "SFE_State_Insert"))
+            exit_time = changes.get((area.idsf, "SFE_State_ExitTimeBuzzer"))
+            if exit_time is not None:
+                if area.idsf in self.exit_unknown:
+                    self._settle_exit(area.idsf)
+                    counts["exit_by_push"] += 1
+                elif exit_time and area.idsf in self._no_exit_by_read:
+                    counts["exit_after_read"] += 1  # the read answered before the panel started it
+                self._no_exit_by_read.discard(area.idsf)
+            elif insert is None:
+                continue
+            elif insert == "Dis":
+                self._settle_exit(area.idsf)
+                self._no_exit_by_read.discard(area.idsf)
+            elif (area.insert == "Dis" and not area.exit_time
+                    and "SFE_State_ExitTimeBuzzer" in self.client.subscription_targets.get(area.idsf, ())):
+                self.exit_unknown.add(area.idsf)
+                counts["exit_unknown"] += 1
+
+    def _settle_exit(self, idsf: int) -> None:
+        """The exit time of this area is known again. Nothing left to ask: drop the read."""
+        self.exit_unknown.discard(idsf)
+        if not self.exit_unknown:
+            task, self._exit_task = self._exit_task, None
+            if task and not task.done():
+                task.cancel()
+
+    async def _resolve_exit(self) -> None:
+        client, session = self.client, self.client.ws_sessions
+        counts = self.ws_observer.live_counts
+        while self.exit_unknown:
+            # The answer is about the arming that was asked about, not a later one of the same area.
+            asked = {key: self._insert_versions.get(key) for key in self.exit_unknown}
+            try:
+                areas = await client.async_get_areas()
+            except (ByAlarmConnectionError, ByAlarmError):
+                areas = None
+            except Exception:  # a reply that cannot be read must not leave an area arming
+                _LOGGER.warning("Unexpected reply reading the exit time", exc_info=True)
+                areas = None
+            if areas is not None:
+                # A notification received meanwhile has already settled its area.
+                asked = {key for key, version in asked.items()
+                         if key in self.exit_unknown and self._insert_versions.get(key) == version}
+                if not asked:
+                    continue  # armed again meanwhile: ask again
+            else:
+                asked = set(self.exit_unknown)
+            self.exit_unknown -= asked
+            usable = (areas is not None and client.connected and client.ws_sessions == session
+                      and self._published_session == session and self.last_update_success
+                      and self.data is not None)
+            if not usable:
+                counts["exit_read_failed"] += len(asked)
+                self.exit_unknown.clear()
+                self.async_update_listeners()  # back to what the last snapshot says
+                return
+            changes: Changes = {}
+            for area in areas:
+                if area.idsf in asked and area.exit_known:
+                    changes[area.idsf, "SFE_State_ExitTimeBuzzer"] = area.exit_time
+                    if not area.exit_time:
+                        self._no_exit_by_read.add(area.idsf)
+            counts["exit_by_read"] += len(asked)
+            before = self.data
+            self._apply_changes(changes, received=False)
+            if self.data is before:
+                self.async_update_listeners()  # no exit time: the area now shows as armed
+
+    def _apply_changes(self, changes: Changes, received: bool = True) -> None:
+        """Merge changes into the data. received=False: read by us, not a notification to count."""
+        client = self.client
+        counts = self.ws_observer.live_counts
         updated = merge_changes(self.data, changes)
         for future, (session, targets) in self._zone_waiters.items():
             if session == client.ws_sessions and not future.done():
@@ -169,7 +267,8 @@ class ByAlarmCoordinator(DataUpdateCoordinator[SystemStatus]):
                             self.hass, self._refresh_profiles(), name="byalarm_zone_profiles"
                         )
         changed = updated is not self.data
-        counts["applied" if changed else "duplicates"] += 1
+        if received:
+            counts["applied" if changed else "duplicates"] += 1
         if changed or confirmed:
             # async_set_updated_data would postpone periodic reconciliation on every event.
             self.data = updated
@@ -217,6 +316,11 @@ class ByAlarmCoordinator(DataUpdateCoordinator[SystemStatus]):
                     self.client.ws_counts["recovered_snapshots"] += 1
             self.ws_observer.live_enabled = self.client.push_enabled
             self._published_session = session
+            if getattr(self, "exit_unknown", None) and not self._mixed_snapshot:
+                # Read after the arming: it says whether the exit time is running.
+                for key in {a.idsf for a in status.areas if a.exit_known} & self.exit_unknown:
+                    self._settle_exit(key)
+                    self.ws_observer.live_counts["exit_by_snapshot"] += 1
             self.ws_observer.snapshot_received()
             if self.profiles:
                 self.profiles.observe(status, mixed=self._mixed_snapshot)

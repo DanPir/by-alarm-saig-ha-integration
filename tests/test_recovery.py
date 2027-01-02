@@ -57,6 +57,13 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.client._pending)
         self.assertEqual(self.client.ws_counts["request_timeouts"], 1)
 
+    async def test_optional_read_timeout_keeps_the_session(self):
+        with self.assertRaises(api.ByAlarmConnectionError):
+            await self.client._send_and_wait("sfdiscovery", timeout=.01, optional=True)
+        self.assertTrue(self.client.connected)
+        self.assertFalse(self.client._pending)
+        self.assertEqual(self.client.ws_counts["request_timeouts"], 1)
+
     async def test_cancelled_request_cannot_remove_new_future(self):
         c = self.client
         task = asyncio.create_task(c._send_and_wait("sfdiscovery"))
