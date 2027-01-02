@@ -20,6 +20,19 @@ def event(key=20, **fields):
     return msg
 
 
+def eager_task(hass, coro, name):
+    """Like ConfigEntry.async_create_background_task: the task runs to its first await at once."""
+    return asyncio.eager_task_factory(asyncio.get_running_loop(), coro)
+
+
+def failing_read(error):
+    """A read that fails as a real one does: after the request has gone out, not at once."""
+    async def read():
+        await asyncio.sleep(0)
+        raise error
+    return AsyncMock(side_effect=read)
+
+
 class LiveTests(unittest.IsolatedAsyncioTestCase):
     def setup_live(self, enabled=True):
         client = self.client = make_client(enabled)
@@ -35,13 +48,13 @@ class LiveTests(unittest.IsolatedAsyncioTestCase):
         co.async_update_listeners = Mock()
         co.async_refresh = AsyncMock()
         co.hass = object()
-        co.config_entry = SimpleNamespace(
-            async_create_background_task=lambda hass, coro, name: asyncio.create_task(coro))
+        co.config_entry = SimpleNamespace(async_create_background_task=eager_task)
         self.read_areas()
 
     def read_areas(self, exit_time="False", gate=None):
         """The gateway's answer to a read of the areas: the current insert state and this exit time."""
         async def read():
+            await asyncio.sleep(0)  # a real read suspends before the reply
             if gate:
                 await gate.wait()
             mode = self.co.data.areas[0].raw_insert_state or "Dis"
@@ -109,7 +122,7 @@ class LiveTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.co.data.areas[0].exit_time)
 
     async def test_failed_read_falls_back_to_the_known_state(self):
-        self.client.async_get_areas = AsyncMock(side_effect=api.ByAlarmConnectionError("lost"))
+        self.client.async_get_areas = failing_read(api.ByAlarmConnectionError("lost"))
         self.client.on_event(event(10, Insert="Tot"))
         calls = self.co.async_update_listeners.call_count
         await self.settle()
@@ -148,7 +161,7 @@ class LiveTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.co._exit_task.done())
 
     async def test_unreadable_reply_does_not_leave_the_area_arming(self):
-        self.client.async_get_areas = AsyncMock(side_effect=KeyError("result"))
+        self.client.async_get_areas = failing_read(KeyError("result"))
         self.client.on_event(event(10, Insert="Tot"))
         with self.assertLogs(coord_mod._LOGGER, "WARNING"):
             await self.settle()

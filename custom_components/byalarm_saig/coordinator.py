@@ -157,9 +157,14 @@ class ByAlarmCoordinator(DataUpdateCoordinator[SystemStatus]):
             return
         self._track_exit(changes)
         self._apply_changes(changes)
+        # Started after the merge: the task runs at once, and must see this arming already counted.
+        if self.exit_unknown and (not self._exit_task or self._exit_task.done()):
+            self._exit_task = self.config_entry.async_create_background_task(
+                self.hass, self._resolve_exit(), name="byalarm_exit_time"
+            )
 
     def _track_exit(self, changes: Changes) -> None:
-        """An arming says nothing about the exit time: mark it unknown and ask the gateway.
+        """An arming says nothing about the exit time: mark it unknown, for the gateway to be asked.
 
         The answer is the exit time notification, which follows when an exit time runs, or the
         reply to a read of the areas, whichever comes first.
@@ -184,10 +189,6 @@ class ByAlarmCoordinator(DataUpdateCoordinator[SystemStatus]):
                     and "SFE_State_ExitTimeBuzzer" in self.client.subscription_targets.get(area.idsf, ())):
                 self.exit_unknown.add(area.idsf)
                 counts["exit_unknown"] += 1
-                if not self._exit_task or self._exit_task.done():
-                    self._exit_task = self.config_entry.async_create_background_task(
-                        self.hass, self._resolve_exit(), name="byalarm_exit_time"
-                    )
 
     def _settle_exit(self, idsf: int) -> None:
         """The exit time of this area is known again. Nothing left to ask: drop the read."""
