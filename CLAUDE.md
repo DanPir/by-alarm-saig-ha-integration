@@ -209,7 +209,7 @@ poi user se l'attach viene rifiutato).
    https://github.com/DanPir/by-alarm-saig-ha-integration, PR
    https://github.com/hacs/default/pull/10954 approvata e unita da frenck
    il 2026-10-24, quindi presente nella lista default (installabile senza
-   aggiungere il repository come custom). Ultima release: v0.9.17.
+   aggiungere il repository come custom). Ultima release: v0.9.18.
    Processo seguito, utile per le prossime release: bump di versione in
    `manifest.json`, commit + push, tag `vX.Y.Z`, attendere che HACS e
    hassfest siano verdi, poi pubblicare la release su GitHub (stessa
@@ -343,6 +343,13 @@ poi user se l'attach viene rifiutato).
     card; reset memoria bloccato con un tamper attivo. Unita e rilasciata come
     v0.9.17 il 2026-12-31. Sulla nostra SAIG: 28 entita' disponibili, card
     invariata. Le funzioni Plus non sono provate da noi.
+26. [FATTO] PR #17 (Matteo2L, Plus): con il push, un inserimento fatto da
+    fuori HA mostra `arming` (non `armed_away`) finche' il tempo di uscita non
+    e' noto. In review: il task di lettura parte dopo `_apply_changes`, perche'
+    `async_create_background_task` di HA avvia subito il task (nei test usare
+    `asyncio.eager_task_factory`). Unita e rilasciata come v0.9.18 il
+    2027-01-02. Sulla nostra SAIG: 28 entita' disponibili, nessun errore nei
+    log. La parte Plus e' provata solo da lui.
 
 ## Sicurezza / cose a cui fare attenzione
 
