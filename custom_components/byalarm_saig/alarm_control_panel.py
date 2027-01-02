@@ -150,7 +150,8 @@ class ByAlarmPanel(CoordinatorEntity[ByAlarmCoordinator], AlarmControlPanelEntit
             return AlarmControlPanelState.TRIGGERED
         if self._pending:
             return AlarmControlPanelState.DISARMING if self._pending[0] == "Dis" else AlarmControlPanelState.ARMING
-        if area.exit_time and area.insert != "Dis":  # By-alarm Plus: tempo di uscita in corso
+        if area.insert != "Dis" and (area.exit_time or area.idsf in getattr(self.coordinator, "exit_unknown", ())):
+            # By-alarm Plus: tempo di uscita in corso, oppure appena inserita e non ancora noto
             return AlarmControlPanelState.ARMING
         if status.saig2 and area.insert in self._partials:
             return AlarmControlPanelState(self._partials[area.insert])

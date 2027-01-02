@@ -496,6 +496,12 @@ class TestPanels(unittest.TestCase):
         self.assertEqual([e.alarm_state for e in ents], [S.DISARMED, S.DISARMED])  # memoria non e' allarme in corso
 
     def test_plus_tempo_di_uscita(self):
+        blocks = [area(21001, "Area A", "Tot", "[1]"), area(21002, "Area B", "Tot", "[2]")]
+        _, ents = setup(status(blocks), 21001)
+        ents[0].coordinator.exit_unknown = {21001}  # appena inserita, tempo di uscita non ancora noto
+        self.assertEqual([e.alarm_state for e in ents], [S.ARMING, S.ARMED_AWAY])
+        ents[0].coordinator.exit_unknown = set()
+        self.assertEqual([e.alarm_state for e in ents], [S.ARMED_AWAY, S.ARMED_AWAY])
         blocks = [area(21001, "Area A", "Tot", "[1]", exit_time="True"), area(21002, "Area B", "Tot", "[2]")]
         _, ents = setup(status(blocks), 21001)
         self.assertEqual([e.alarm_state for e in ents], [S.ARMING, S.ARMED_AWAY])

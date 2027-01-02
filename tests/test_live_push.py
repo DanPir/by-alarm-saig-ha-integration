@@ -34,9 +34,185 @@ class LiveTests(unittest.IsolatedAsyncioTestCase):
         co.last_update_success = True
         co.async_update_listeners = Mock()
         co.async_refresh = AsyncMock()
+        co.hass = object()
+        co.config_entry = SimpleNamespace(
+            async_create_background_task=lambda hass, coro, name: asyncio.create_task(coro))
+        self.read_areas()
+
+    def read_areas(self, exit_time="False", gate=None):
+        """The gateway's answer to a read of the areas: the current insert state and this exit time."""
+        async def read():
+            if gate:
+                await gate.wait()
+            mode = self.co.data.areas[0].raw_insert_state or "Dis"
+            return status([area(10, "House", mode, "[1]", exit_time=exit_time)]).areas
+        self.client.async_get_areas = AsyncMock(side_effect=read)
 
     def setUp(self):
         self.setup_live()
+
+    async def settle(self):
+        for _ in range(5):
+            await asyncio.sleep(0)
+
+    async def test_arming_is_unknown_until_the_exit_time_arrives(self):
+        gate = asyncio.Event()
+        self.read_areas("True", gate)
+        self.client.on_event(event(10, Insert="Tot"))
+        # Published at once, with the exit time unknown: the panel entity shows it as arming.
+        self.assertEqual(self.co.data.areas[0].insert, "Tot")
+        self.assertEqual(self.co.exit_unknown, {10})
+        self.client.on_event(event(10, ExitTimeBuzzer="True"))
+        self.assertEqual(self.co.exit_unknown, set())
+        self.assertTrue(self.co.data.areas[0].exit_time)
+        calls = self.co.async_update_listeners.call_count
+        gate.set()
+        await self.settle()  # the late reply changes nothing
+        self.assertEqual(self.co.async_update_listeners.call_count, calls)
+        counts = self.co.ws_observer.live_counts
+        self.assertEqual((counts["exit_unknown"], counts["exit_by_push"], counts["exit_by_read"]), (1, 1, 0))
+
+    async def test_arming_without_exit_time_is_settled_by_the_read(self):
+        self.client.on_event(event(10, Insert="ParA"))
+        self.assertEqual(self.co.exit_unknown, {10})
+        calls = self.co.async_update_listeners.call_count
+        await self.settle()
+        self.client.async_get_areas.assert_awaited_once()
+        self.assertEqual(self.co.exit_unknown, set())
+        self.assertFalse(self.co.data.areas[0].exit_time)
+        self.assertEqual(self.co.async_update_listeners.call_count, calls + 1)
+        counts = self.co.ws_observer.live_counts
+        self.assertEqual(counts["exit_by_read"], 1)
+        # The reply is not a notification: only the Insert was received.
+        self.assertEqual((counts["applied"], counts["duplicates"]), (1, 0))
+
+    async def test_read_reporting_the_exit_time_starts_it(self):
+        self.read_areas("True")
+        self.client.on_event(event(10, Insert="Tot"))
+        await self.settle()
+        self.assertEqual(self.co.exit_unknown, set())
+        self.assertTrue(self.co.data.areas[0].exit_time)
+        self.assertEqual(self.co.ws_observer.live_counts["applied"], 1)  # the Insert, not the reply
+        self.client.on_event(event(10, ExitTimeBuzzer="True"))  # the notification, late: a duplicate
+        self.assertEqual(self.co.ws_observer.live_counts["duplicates"], 1)
+        self.assertEqual(self.co.ws_observer.live_counts["exit_after_read"], 0)
+
+    async def test_disarm_before_the_reply_settles_the_area(self):
+        gate = asyncio.Event()
+        self.read_areas("True", gate)
+        self.client.on_event(event(10, Insert="Tot"))
+        self.client.on_event(event(10, Insert="Dis"))
+        self.assertEqual(self.co.exit_unknown, set())
+        gate.set()
+        await self.settle()
+        self.assertEqual(self.co.data.areas[0].insert, "Dis")
+        self.assertFalse(self.co.data.areas[0].exit_time)
+
+    async def test_failed_read_falls_back_to_the_known_state(self):
+        self.client.async_get_areas = AsyncMock(side_effect=api.ByAlarmConnectionError("lost"))
+        self.client.on_event(event(10, Insert="Tot"))
+        calls = self.co.async_update_listeners.call_count
+        await self.settle()
+        self.assertEqual(self.co.exit_unknown, set())
+        self.assertEqual(self.co.async_update_listeners.call_count, calls + 1)
+        self.assertEqual(self.co.ws_observer.live_counts["exit_read_failed"], 1)
+
+    async def test_exit_time_after_a_read_without_it_is_counted(self):
+        self.client.on_event(event(10, Insert="Tot"))
+        await self.settle()
+        self.client.on_event(event(10, ExitTimeBuzzer="True"))
+        self.assertTrue(self.co.data.areas[0].exit_time)
+        self.assertEqual(self.co.ws_observer.live_counts["exit_after_read"], 1)
+
+    async def test_arming_with_its_exit_time_needs_no_read(self):
+        self.client.on_event(event(10, Insert="Tot", ExitTimeBuzzer="True"))
+        await self.settle()
+        self.assertEqual(self.co.exit_unknown, set())
+        self.client.async_get_areas.assert_not_awaited()
+
+    async def test_mode_change_while_armed_needs_no_read(self):
+        self.client.on_event(event(10, Insert="Tot", ExitTimeBuzzer="False"))
+        self.client.on_event(event(10, Insert="ParA"))
+        await self.settle()
+        self.assertEqual(self.co.exit_unknown, set())
+        self.client.async_get_areas.assert_not_awaited()
+
+    async def test_stop_drops_the_pending_read(self):
+        gate = asyncio.Event()
+        self.read_areas("True", gate)
+        self.client.disconnect = AsyncMock()
+        self.client.on_event(event(10, Insert="Tot"))
+        await self.settle()
+        await self.co.async_stop_gateway()
+        self.assertEqual(self.co.exit_unknown, set())
+        self.assertTrue(self.co._exit_task.done())
+
+    async def test_unreadable_reply_does_not_leave_the_area_arming(self):
+        self.client.async_get_areas = AsyncMock(side_effect=KeyError("result"))
+        self.client.on_event(event(10, Insert="Tot"))
+        with self.assertLogs(coord_mod._LOGGER, "WARNING"):
+            await self.settle()
+        self.assertEqual(self.co.exit_unknown, set())
+        self.assertEqual(self.co.ws_observer.live_counts["exit_read_failed"], 1)
+
+    async def test_exit_time_by_push_drops_the_read(self):
+        gate = asyncio.Event()
+        self.read_areas("True", gate)
+        self.client.on_event(event(10, Insert="Tot"))
+        await self.settle()
+        task = self.co._exit_task
+        self.client.on_event(event(10, ExitTimeBuzzer="True"))
+        await self.settle()
+        self.assertTrue(task.cancelled())
+        # The next arming asks again.
+        self.client.on_event(event(10, Insert="Dis", ExitTimeBuzzer="False"))
+        self.client.on_event(event(10, Insert="Tot"))
+        self.assertEqual(self.co.exit_unknown, {10})
+        self.assertIsNot(self.co._exit_task, task)
+        gate.set()
+        await self.settle()
+        self.assertEqual(self.co.exit_unknown, set())
+        self.assertTrue(self.co.data.areas[0].exit_time)
+
+    async def test_reply_about_an_earlier_arming_is_not_used(self):
+        def blocks(mode):
+            return [area(10, "House", mode, "[1]"), area(11, "Garden", mode, "[2]"), zone(20, 1, "Window")]
+        self.co.data = status(blocks("Dis"))
+        self.client.subscription_targets[11] = self.client.subscription_targets[10]
+        gates = [asyncio.Event(), asyncio.Event()]
+
+        async def read():
+            await gates[self.client.async_get_areas.await_count - 1].wait()
+            return status(blocks("Tot")).areas  # no exit time
+        self.client.async_get_areas = AsyncMock(side_effect=read)
+        self.client.on_event(event(10, Insert="Tot"))
+        self.client.on_event(event(11, Insert="Tot"))
+        await self.settle()
+        # Garden is disarmed and armed again while the read is on its way.
+        self.client.on_event(event(11, Insert="Dis"))
+        self.client.on_event(event(11, Insert="Tot"))
+        gates[0].set()
+        await self.settle()
+        self.assertEqual(self.co.exit_unknown, {11})  # the old reply settled House only
+        self.assertEqual(self.client.async_get_areas.await_count, 2)
+        gates[1].set()
+        await self.settle()
+        self.assertEqual(self.co.exit_unknown, set())
+        self.assertEqual(self.co.ws_observer.live_counts["exit_by_read"], 2)
+
+    async def test_snapshot_settles_what_is_still_unknown(self):
+        gate = asyncio.Event()
+        self.read_areas("False", gate)
+        self.client.on_event(event(10, Insert="Tot"))
+        await self.settle()
+        task = self.co._exit_task
+        self.client.async_get_status = AsyncMock(
+            return_value=status([area(10, "House", "Tot", "[1]"), zone(20, 1, "Window")]))
+        await self.co._async_update_data()
+        await self.settle()
+        self.assertEqual(self.co.exit_unknown, set())
+        self.assertTrue(task.cancelled())
+        self.assertEqual(self.co.ws_observer.live_counts["exit_by_snapshot"], 1)
 
     def extended_blocks(self):
         def block(kind, key, **values):

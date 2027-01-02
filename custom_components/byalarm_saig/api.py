@@ -544,7 +544,8 @@ class ByAlarmClient:
             "params": params if params is not None else [],
         }
 
-    async def _send_and_wait(self, function: str, args=None, params=None, timeout: float = REQUEST_TIMEOUT) -> dict:
+    async def _send_and_wait(self, function: str, args=None, params=None, timeout: float = REQUEST_TIMEOUT,
+                             optional: bool = False) -> dict:
         if not self._writer or self._closing:
             raise ByAlarmConnectionError("non connesso")
         msg = self._base_msg(function, args, params)
@@ -560,7 +561,8 @@ class ByAlarmClient:
                 resp = await fut
         except TimeoutError as err:
             self.ws_counts["request_timeouts"] += 1
-            if writer is self._writer and function == "sfdiscovery":
+            # An optional read must not cost the session: the periodic one decides that.
+            if writer is self._writer and function == "sfdiscovery" and not optional:
                 self._drop_session("discovery_timeout")
             raise ByAlarmConnectionError(f"nessuna risposta a '{function}' entro {timeout}s") from err
         except OSError as err:
@@ -853,20 +855,31 @@ class ByAlarmClient:
         await asyncio.sleep(0.3)
         check_session()
 
-        code = self._sai_accesscode()
-        resp = await self._send_and_wait(
-            "sfdiscovery",
-            args=[{"sfcategory": "Sai"}],
-            params=[{"accesscode": code, "idambient": [], "withvalues": True}],
-        )
+        blocks = await self._sai_discovery()
         check_session()
-        status = self._parse_sai_discovery(resp["result"])
+        status = self._parse_sai_discovery(blocks)
         # stesso meccanismo register/changestatus su SAIG originale e By-alarm Plus: si chiedono
         # solo i campi trovati nella discovery; se il gateway rifiuta, resta il polling
         if self.subscription_status == "waiting":
-            await self._register_subscription(resp["result"])
+            await self._register_subscription(blocks)
             check_session()
         return status
+
+    async def _sai_discovery(self, optional: bool = False) -> list:
+        resp = await self._send_and_wait(
+            "sfdiscovery",
+            args=[{"sfcategory": "Sai"}],
+            params=[{"accesscode": self._sai_accesscode(), "idambient": [], "withvalues": True}],
+            optional=optional,
+        )
+        return resp["result"]
+
+    async def async_get_areas(self) -> list[AreaStatus]:
+        """Read the alarm section alone, on the current session: one request instead of three.
+
+        Unlike the full read, no answer does not drop the session.
+        """
+        return self._parse_sai_discovery(await self._sai_discovery(optional=True)).areas
 
     async def _register_subscription(self, blocks: list) -> None:
         """Retry the proven subset only after an explicit extended registration rejection."""
